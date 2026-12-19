@@ -11,7 +11,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as z from 'zod'
 
-import { buildGenUiView, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { genUiInputSchema, readGenUi } from '@cherrystudio/gen-ui-protocol'
 import { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
@@ -77,7 +77,7 @@ describe('Durable desktop MCP', () => {
       const assistant = messages.find((message) => message.role === 'assistant')
       const call = assistant?.content.find((part) => part.type === 'toolCall')
       expect(call).toMatchObject({ arguments: input })
-      expect(call?.type === 'toolCall' && buildGenUiView(call.arguments)?.elements.t1.props).toMatchObject({
+      expect(call?.type === 'toolCall' && readGenUi(call.arguments)?.nodes.t1.props).toMatchObject({
         text: 'test'
       })
     } finally {

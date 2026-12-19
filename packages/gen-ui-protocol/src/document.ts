@@ -3,12 +3,17 @@ import { parse as parsePartialJson } from 'partial-json'
 import { GEN_UI_FIELD_TYPES, type GenUiComponentName, type GenUiFieldType, type GenUiProps } from './catalog'
 import { genUiImageSource, type GenUiImageSource } from './image'
 import { type GenUiElement, readElement, type ReadElement } from './read'
+import { decodeGenUiElements } from './schema'
 import { genUiMetricTone, type GenUiMetricTone } from './trend'
 
 /** What a reader would otherwise decide for itself, decided once for every platform. */
 interface Decided {
   /** `source` is absent for an address no reader may load; `pending` holds the space while it may be half written. */
   Image: GenUiProps<'Image'> & { source?: GenUiImageSource; pending: boolean }
+  /** `pending` holds the space while the series may be half written, since a Chart redraws for every value. */
+  Chart: GenUiProps<'Chart'> & { pending: boolean }
+  /** How many listed children have nothing to show yet; always 0 once the input is complete. */
+  Grid: GenUiProps<'Grid'> & { waiting: number }
   /** The color of the change. */
   Metric: GenUiProps<'Metric'> & { tone: GenUiMetricTone }
 }
@@ -45,17 +50,44 @@ function parse(text: string, complete: boolean): unknown {
 
 function storedElements(source: unknown, complete: boolean): unknown[] {
   const value = typeof source === 'string' ? parse(source, complete) : source
-  return isRecord(value) && Array.isArray(value.elements) ? value.elements : []
+  if (!isRecord(value)) return []
+  // Some runtimes keep the model's arguments as written, including an elements array encoded as a string.
+  if (typeof value.elements === 'string') return decodeGenUiElements(value.elements) ?? []
+  return Array.isArray(value.elements) ? value.elements : []
+}
+
+/** Components too short to grow in place: half of one shows a wrong number or an unstyled label. */
+const DRAWN_WHOLE: ReadonlySet<string> = new Set<GenUiComponentName>(['Icon', 'Metric', 'Badge', 'Progress', 'Button'])
+
+/** Stands in for the rest of a component whose reader shows a placeholder until it is complete. */
+const UNWRITTEN_PROPS: Readonly<Record<string, object>> = {
+  Image: { alt: '' },
+  Chart: { series: [{ name: '', values: [] }] }
+} satisfies Partial<Record<GenUiComponentName, object>>
+
+/** Reads the element the model is still writing. */
+function readUnfinished(raw: unknown): ReadElement | undefined {
+  const element = readElement(raw)
+  if (!element) return undefined
+  const { type, props } = raw as { type: string; props?: object }
+  if (DRAWN_WHOLE.has(type)) return { id: element.id, children: [] }
+  if (Object.hasOwn(UNWRITTEN_PROPS, type))
+    return readElement({ id: element.id, type, props: { ...props, ...UNWRITTEN_PROPS[type] } })
+  return element
 }
 
 function isField(node: GenUiNode): node is GenUiFieldNode {
   return (GEN_UI_FIELD_TYPES as readonly string[]).includes(node.type)
 }
 
-function decide(element: GenUiElement, pending: boolean): GenUiNode {
+function decide(element: GenUiElement, pending: boolean, waiting = 0): GenUiNode {
   switch (element.type) {
     case 'Image':
       return { ...element, props: { ...element.props, source: genUiImageSource(element.props.src), pending } }
+    case 'Chart':
+      return { ...element, props: { ...element.props, pending } }
+    case 'Grid':
+      return { ...element, props: { ...element.props, waiting } }
     case 'Metric':
       return { ...element, props: { ...element.props, tone: genUiMetricTone(element.props) } }
     default:
@@ -65,10 +97,13 @@ function decide(element: GenUiElement, pending: boolean): GenUiNode {
 
 /**
  * Reads a UI leniently into the document every reader renders. `source` is the tool arguments as text, or a
- * stored input object. Text that is not `complete` is read as far as it has arrived. An element this reader
- * cannot render gives way to its children, and one that has nothing to render is skipped, so one unreadable
- * element never blanks the rest. Returns undefined until some element can render, and for complete text that
- * does not parse.
+ * stored input object. An element this reader cannot render gives way to its children, and one that has nothing
+ * to render is skipped, so one unreadable element never blanks the rest. Returns undefined until some element
+ * can render, and for complete text that does not parse.
+ *
+ * An input that is not `complete` is read as far as it has arrived: short components wait until they are
+ * complete, an Image or Chart is listed as soon as its size is known so a placeholder can hold its space, each
+ * Grid counts the children still to come, and a UI of Stacks alone reads as nothing yet.
  */
 export function readGenUi(
   source: unknown,
@@ -76,13 +111,15 @@ export function readGenUi(
 ): GenUiDocument | undefined {
   const read = new Map<string, ReadElement>()
   let last: string | undefined
-  for (const raw of storedElements(source, complete)) {
-    const element = readElement(raw)
+  const stored = storedElements(source, complete)
+  for (const [index, raw] of stored.entries()) {
+    const element = !complete && index === stored.length - 1 ? readUnfinished(raw) : readElement(raw)
     last = element?.id
     if (element && !read.has(element.id)) read.set(element.id, element)
   }
   const listed = new Set([...read.values()].flatMap((element) => element.children))
   const elements = new Map<string, GenUiElement>()
+  const waiting = new Map<string, number>()
   const placed = new Set<string>()
   const removeSubtree = (id: string): void => {
     const removed = elements.get(id)
@@ -95,8 +132,10 @@ export function readGenUi(
     const entry = read.get(id)
     if (!entry || placed.has(id)) return []
     placed.add(id)
-    const children = entry.children.flatMap(place)
+    const slots = entry.children.map(place)
+    const children = slots.flat()
     if (!entry.element) return children
+    if (entry.element.type === 'Grid' && !complete) waiting.set(id, slots.filter((slot) => slot.length === 0).length)
     let own = children
     if (entry.element.type === 'Tabs') {
       own = []
@@ -110,10 +149,12 @@ export function readGenUi(
   }
   const topLevel = [...read.keys()].filter((id) => !listed.has(id)).flatMap(place)
   if (topLevel.length === 0) return undefined
+  // Stacks draw nothing themselves, so a UI of Stacks alone would collapse the reader's placeholder.
+  if (!complete && [...elements.values()].every((element) => element.type === 'Stack')) return undefined
 
   const nodes = new Map<string, GenUiNode>()
   for (const element of elements.values()) {
-    nodes.set(element.id, decide(element, !complete && element.id === last))
+    nodes.set(element.id, decide(element, !complete && element.id === last, waiting.get(element.id)))
   }
   const fields = new Map<string, GenUiFieldNode>()
   for (const node of nodes.values()) {
