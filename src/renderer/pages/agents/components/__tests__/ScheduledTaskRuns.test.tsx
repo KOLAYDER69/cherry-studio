@@ -147,6 +147,38 @@ it.each([
   }
 )
 
+it.each(['queued', 'running'] as const)('polls a %s run process and refreshes once when it settles', (status) => {
+  const live = run('live', { status, sessionId: 'run-session', durationMs: null, result: null })
+  const expectPolling = (refreshInterval: number) =>
+    expect.soft(mockUseQuery).toHaveBeenLastCalledWith(
+      '/agent-task-runs/:runId/process',
+      expect.objectContaining({
+        params: { runId: live.id },
+        swrOptions: expect.objectContaining({ refreshInterval })
+      })
+    )
+  const refetch = vi.fn().mockResolvedValue(undefined)
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
+    data: { steps: [{ kind: 'text', text: 'Working...' }], clearsAt: null },
+    refetch
+  })
+  const view = render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={live} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  expectPolling(3000)
+  expect(refetch).not.toHaveBeenCalled()
+
+  view.rerender(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={{ ...live, status: 'failed', error: 'Timed out' }} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  expectPolling(0)
+  expect(refetch).toHaveBeenCalledOnce()
+})
+
 it.each([
   { lng: 'zh-CN', catalog: zh, result: 'Skipped (another run is running)' },
   { lng: 'en-US', catalog: en, result: null }
@@ -327,37 +359,5 @@ it('refreshes the run process once when an open running run settles', () => {
       <RunProcessDialog run={run('live', { status: 'failed', error: 'Timed out' })} onClose={vi.fn()} />
     </I18nextProvider>
   )
-  expect(refetch).toHaveBeenCalledOnce()
-})
-
-it.each(['queued', 'running'] as const)('polls a %s run process and refreshes once when it settles', (status) => {
-  const live = run('live', { status, sessionId: 'run-session', durationMs: null, result: null })
-  const expectPolling = (refreshInterval: number) =>
-    expect.soft(mockUseQuery).toHaveBeenLastCalledWith(
-      '/agent-task-runs/:runId/process',
-      expect.objectContaining({
-        params: { runId: live.id },
-        swrOptions: expect.objectContaining({ refreshInterval })
-      })
-    )
-  const refetch = vi.fn().mockResolvedValue(undefined)
-  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
-    data: { steps: [{ kind: 'text', text: 'Working...' }], clearsAt: null },
-    refetch
-  })
-  const view = render(
-    <I18nextProvider i18n={i18n}>
-      <RunProcessDialog run={live} onClose={vi.fn()} />
-    </I18nextProvider>
-  )
-  expectPolling(3000)
-  expect(refetch).not.toHaveBeenCalled()
-
-  view.rerender(
-    <I18nextProvider i18n={i18n}>
-      <RunProcessDialog run={{ ...live, status: 'failed', error: 'Timed out' }} onClose={vi.fn()} />
-    </I18nextProvider>
-  )
-  expectPolling(0)
   expect(refetch).toHaveBeenCalledOnce()
 })
