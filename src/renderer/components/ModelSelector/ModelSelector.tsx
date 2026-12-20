@@ -3,6 +3,7 @@ import { CircleSlash, Maximize2, Minimize2, ListFilter, Star, Settings2 } from '
 import {
   type KeyboardEvent,
   type MouseEventHandler,
+  type PointerEventHandler,
   type ReactNode,
   startTransition,
   useCallback,
@@ -987,6 +988,14 @@ export function ModelSelector(props: ModelSelectorProps) {
     [virtualList]
   )
 
+  const resolveTargetNavigableItemKey = useCallback((container: HTMLElement, target: EventTarget) => {
+    if (!(target instanceof Element) || !container.contains(target)) return null
+    const row = target.closest<HTMLElement>('[data-model-selector-item-key]')
+    if (!row || !container.contains(row)) return null
+    const key = row.dataset.modelSelectorItemKey
+    return key && navigableItemsRef.current.some((item) => item.key === key) ? key : null
+  }, [])
+
   const resolvePointerNavigableItem = useCallback((): ModelSelectorNavigableItem | null => {
     const scrollEl = virtualList?.scrollElement?.()
     if (!scrollEl) return null
@@ -1010,6 +1019,32 @@ export function ModelSelector(props: ModelSelectorProps) {
     const index = listItemsRef.current.findIndex((entry) => entry.key === key)
     return isListItemIndexVisible(index) ? item : null
   }, [isListItemIndexVisible, virtualList])
+
+  const handleListboxPointerMove: PointerEventHandler<HTMLDivElement> = ({
+    clientX,
+    clientY,
+    currentTarget,
+    target
+  }) => {
+    lastPointerRef.current = { x: clientX, y: clientY }
+    const pointer = programmaticScrollPointerRef.current
+    if (pointer === null) return
+    if (pointer === 'pending' && isProgrammaticScrollRef.current) {
+      programmaticScrollPointerRef.current = lastPointerRef.current
+      return
+    }
+    if (isSamePointerPoint(pointer, clientX, clientY)) return
+
+    // Moving within the row revealed under the pointer won't trigger another mouseenter.
+    programmaticScrollPointerRef.current = null
+    if (isScrollingRef.current) {
+      cancelProgrammaticScroll()
+      shouldSyncPointerOnScrollIdleRef.current = true
+      return
+    }
+    const key = resolveTargetNavigableItemKey(currentTarget, target)
+    if (key) setFocusedItemKey(key)
+  }
 
   const handleListScroll = useCallback(() => {
     isScrollingRef.current = true
@@ -1192,16 +1227,18 @@ export function ModelSelector(props: ModelSelectorProps) {
 
       const handleMouseEnter: MouseEventHandler<HTMLDivElement> = ({ clientX, clientY }) => {
         const hasCoords = clientX !== 0 || clientY !== 0
-        if (hasCoords) lastPointerRef.current = { x: clientX, y: clientY }
+        const pointer = programmaticScrollPointerRef.current
+        if (hasCoords) {
+          lastPointerRef.current = { x: clientX, y: clientY }
+          if (pointer === 'pending' && isProgrammaticScrollRef.current) {
+            programmaticScrollPointerRef.current = lastPointerRef.current
+          }
+        }
         if (isScrollingRef.current) return
 
         // Chromium may dispatch mouseenter under a stationary pointer even after scroll idle.
-        const pointer = programmaticScrollPointerRef.current
         if (pointer === 'pending') {
-          if (isProgrammaticScrollRef.current) {
-            if (hasCoords) programmaticScrollPointerRef.current = lastPointerRef.current
-            return
-          }
+          if (isProgrammaticScrollRef.current) return
         } else if (pointer && (!hasCoords || isSamePointerPoint(pointer, clientX, clientY))) return
         programmaticScrollPointerRef.current = null
         setFocusedItemKey(item.key)
@@ -1424,15 +1461,7 @@ export function ModelSelector(props: ModelSelectorProps) {
               id={listboxId}
               className="py-1"
               role="listbox"
-              onPointerMove={({ clientX, clientY }) => {
-                lastPointerRef.current = { x: clientX, y: clientY }
-                const pointer = programmaticScrollPointerRef.current
-                if (pointer === 'pending') {
-                  programmaticScrollPointerRef.current = isProgrammaticScrollRef.current ? lastPointerRef.current : null
-                } else if (!isSamePointerPoint(pointer, clientX, clientY)) {
-                  programmaticScrollPointerRef.current = null
-                }
-              }}
+              onPointerMove={handleListboxPointerMove}
               onPointerLeave={() => {
                 lastPointerRef.current = null
                 programmaticScrollPointerRef.current = null

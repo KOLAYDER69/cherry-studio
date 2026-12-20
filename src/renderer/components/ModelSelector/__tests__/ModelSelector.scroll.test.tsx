@@ -325,3 +325,31 @@ it('resumes hover only when the pointer moves after revealing a clipped model', 
   hover(screen.getByText('Model 13'), { ...pointer, clientY: pointer.clientY - 36 })
   expect(activeOption()).toHaveTextContent('Model 13')
 })
+
+it('resumes hover on movement within the same row after reveal scrolling settles', async () => {
+  const { activeOption, enter, hover, onSelect, pointer, viewport } = await revealClippedModel()
+  fireEvent.scroll(viewport)
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  hover()
+  expect(activeOption()).toHaveTextContent('Model 10')
+
+  const target = screen.getByText('Model 14')
+  fireEvent(target, new MouseEvent('pointermove', { bubbles: true, ...pointer, clientX: pointer.clientX + 8 }))
+  expect.soft(activeOption()).toHaveTextContent('Model 14')
+  enter()
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[14].model)
+})
+
+it.each([true, false])('tracks movement within the same row during reveal scrolling (idle: %s)', async (idle) => {
+  const { activeOption, enter, hover, onSelect, pointer, viewport } = await revealClippedModel()
+  fireEvent.scroll(viewport)
+  hover()
+  const target = screen.getByText('Model 14')
+  fireEvent(target, new MouseEvent('pointermove', { bubbles: true, ...pointer, clientX: pointer.clientX + 8 }))
+  if (idle) {
+    await act(() => vi.advanceTimersByTimeAsync(150))
+    expect.soft(activeOption()).toHaveTextContent('Model 14')
+  }
+  enter()
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[14].model)
+})
