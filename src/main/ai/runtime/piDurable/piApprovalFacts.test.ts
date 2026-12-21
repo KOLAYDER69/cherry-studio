@@ -714,6 +714,23 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       await expect(pendingWrite).resolves.toMatchObject({ block: true })
     })
 
+    it('reads current-turn attachments without asking while gating writes to them', async () => {
+      const attachment = join(outside, 'attachment.jpg')
+      writeFileSync(attachment, 'jpeg')
+      const interaction = { currentTurn: 'headless' as const, userResponse: 'unavailable' as const }
+      Object.assign(interaction, { attachmentPaths: [attachment] })
+      const { handler, emitted } = buildAutoGate({ getInteractionState: () => interaction })
+
+      await expect(handler(toolEvent('read', { path: attachment }), extCtx)).resolves.toBeUndefined()
+      await expect(handler(toolEvent('read', { path: join(outside, 'secret.txt') }), extCtx)).resolves.toMatchObject({
+        block: true
+      })
+      await expect(
+        handler(toolEvent('write', { path: attachment, content: 'changed' }), extCtx)
+      ).resolves.toMatchObject({ block: true })
+      expect(emitted).toHaveLength(0)
+    })
+
     it('still gates an always-prompt tool', async () => {
       const toolName = 'mcp__cherry-tools__kb_manage'
       const { handler, emitted } = buildAutoGate({ approvalRequiredTools: new Set([toolName]) })

@@ -30,7 +30,7 @@ export interface PiApprovalContext {
   workspacePath: string
   agentDataPath: string
   additionalReadOnlyRoots: readonly string[]
-  getInteractionState(): ToolGuardInteractionState
+  getInteractionState(): ToolGuardInteractionState & { readonly attachmentPaths?: readonly string[] }
   getPermissionMode(): AgentPermissionMode | undefined
   isDisabled(toolName: string): boolean
   autoApprovedTools: ReadonlySet<string>
@@ -165,7 +165,7 @@ export async function readPiApprovalFacts(
         ctx.workspacePath,
         ctx.agentDataPath,
         mode === 'auto' || category === 'edit',
-        category === 'read' ? ctx.additionalReadOnlyRoots : []
+        category === 'read' ? [...ctx.additionalReadOnlyRoots, ...(interaction.attachmentPaths ?? [])] : []
       )),
     sqliteGuard: sqlite?.reason,
     globalInstall,
