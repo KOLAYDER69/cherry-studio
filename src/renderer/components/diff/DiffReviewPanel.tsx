@@ -14,11 +14,7 @@ import {
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  createPluginRpcClient,
-  PluginScopeProvider,
-  useOptionalPluginUiHostBridge
-} from '@cherrystudio/plugin-sdk/host'
+import { createPluginRpcClient, useOptionalPluginUiHostBridge } from '@cherrystudio/plugin-sdk/host'
 import type { AnyContractRouter } from '@cherrystudio/plugin-sdk/ui'
 import type {
   AgentDiffSourceContext,
@@ -46,9 +42,11 @@ import {
 import { loggerService } from '@logger'
 import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginSurface } from '@renderer/components/plugins/PluginSurface'
 import {
   translatePluginNamespaceKey,
   uiPluginRegistry,
+  type RegisteredExtension,
   type UiPluginRegistry,
   usePluginsI18nVersion
 } from '@renderer/services/plugins/uiPluginRegistry'
@@ -101,13 +99,13 @@ export interface DiffReviewPanelProps {
 }
 
 interface DiffSourceEntry {
-  pluginId?: string
+  plugin?: RegisteredExtension<AgentDiffSourceContribution>
   contribution: AgentDiffSourceContribution
 }
 
 interface LoadedScopeEntry {
   key: string
-  pluginId?: string
+  plugin?: RegisteredExtension<AgentDiffSourceContribution>
   source: AgentDiffSourceContribution
   descriptor: DiffScopeDescriptor
 }
@@ -116,12 +114,12 @@ function makeScopeKey(sourceId: string, scopeId: string): string {
   return `${sourceId}\0${scopeId}`
 }
 
-function wrapPluginElement(pluginId: string | undefined, content: ReactNode): ReactNode {
+function wrapPluginElement(plugin: LoadedScopeEntry['plugin'], content: ReactNode): ReactNode {
   if (!content) return null
-  if (!pluginId) return content
+  if (!plugin) return content
   return (
     <ErrorBoundary fallbackComponent={EmptyErrorFallback}>
-      <PluginScopeProvider pluginId={pluginId}>{content}</PluginScopeProvider>
+      <PluginSurface entry={plugin}>{content}</PluginSurface>
     </ErrorBoundary>
   )
 }
@@ -182,7 +180,7 @@ function SessionDiffReviewPanel({
 
   const orderedSources = useMemo<DiffSourceEntry[]>(() => {
     const merged: DiffSourceEntry[] = [
-      ...pluginSources.map((entry) => ({ pluginId: entry.pluginId, contribution: entry.contribution })),
+      ...pluginSources.map((plugin) => ({ plugin, contribution: plugin.contribution })),
       { contribution: builtInSource }
     ]
     return merged.sort((a, b) => {
@@ -299,10 +297,10 @@ function SessionDiffReviewPanel({
       setUnmatchedTargetScopeId(null)
     }
     const cache = lastScopesBySourceKeyRef.current
-    const sources = orderedSources.map(({ pluginId, contribution }) => ({
-      pluginId,
+    const sources = orderedSources.map(({ plugin, contribution }) => ({
+      plugin,
       contribution,
-      key: makeScopeKey(pluginId ?? '', contribution.id)
+      key: makeScopeKey(plugin?.pluginId ?? '', contribution.id)
     }))
     const pending = new Set(sources.map((source) => source.key))
     const builtInSourceKey = makeScopeKey('', builtInSource.id)
@@ -339,7 +337,7 @@ function SessionDiffReviewPanel({
       } else if (target) {
         // Cached scopes keep an existing selection visible, but cannot confirm a new target.
         matched = flatScopes.find((item) => {
-          if (pending.has(makeScopeKey(item.pluginId ?? '', item.source.id))) return false
+          if (pending.has(makeScopeKey(item.plugin?.pluginId ?? '', item.source.id))) return false
           return target.kind === 'turn'
             ? item.source === builtInSource && item.descriptor.id === TURN_SCOPE_PREFIX + target.turnId
             : item.descriptor.id === target.scopeId
@@ -394,14 +392,14 @@ function SessionDiffReviewPanel({
       publish()
     }, SCOPE_SOURCE_TIMEOUT_MS)
 
-    async function loadSource({ key, pluginId, contribution }: (typeof sources)[number]) {
+    async function loadSource({ key, plugin, contribution }: (typeof sources)[number]) {
       let scopes: LoadedScopeEntry[] = []
       try {
-        const descriptors = await contribution.listScopes(createSourceContext(pluginId, controller.signal))
+        const descriptors = await contribution.listScopes(createSourceContext(plugin?.pluginId, controller.signal))
         if (stale()) return
         scopes = descriptors.map((descriptor) => ({
           key: makeScopeKey(contribution.id, descriptor.id),
-          pluginId,
+          plugin,
           source: contribution,
           descriptor
         }))
@@ -447,7 +445,7 @@ function SessionDiffReviewPanel({
 
     const seq = ++filesSeqRef.current
     const controller = new AbortController()
-    const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
+    const ctx = createSourceContext(selectedScope.plugin?.pluginId, controller.signal)
 
     setFilesLoading(true)
     void (async () => {
@@ -498,7 +496,7 @@ function SessionDiffReviewPanel({
 
     const seq = ++diffSeqRef.current
     const controller = new AbortController()
-    const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
+    const ctx = createSourceContext(selectedScope.plugin?.pluginId, controller.signal)
 
     setDiffLoading(true)
     setResolvedFullContents(null)
@@ -544,7 +542,7 @@ function SessionDiffReviewPanel({
     const activeFile = selectedFile
     return async () => {
       const fullContents = await loader(
-        createSourceContext(activeScope.pluginId),
+        createSourceContext(activeScope.plugin?.pluginId),
         activeScope.descriptor.id,
         activeFile
       )
@@ -624,7 +622,7 @@ function SessionDiffReviewPanel({
   const headerActionsNode =
     HeaderActionsComponent && selectedScope
       ? wrapPluginElement(
-          selectedScope.pluginId,
+          selectedScope.plugin,
           <HeaderActionsComponent
             scope={scope}
             scopeDescriptor={selectedScope.descriptor}
@@ -641,7 +639,7 @@ function SessionDiffReviewPanel({
     const activeScope = selectedScope
     return (file: DiffFileSummary) =>
       wrapPluginElement(
-        activeScope.pluginId,
+        activeScope.plugin,
         <FileActionsComponent
           scope={scope}
           scopeDescriptor={activeScope.descriptor}

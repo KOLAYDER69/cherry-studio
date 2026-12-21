@@ -13,7 +13,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useTranslation } from 'react-i18next'
 
 import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import { getPluginI18nNamespace, type SettingsFieldSchema } from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
@@ -40,6 +39,7 @@ import {
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
+import { PluginSurface } from '@renderer/components/plugins/PluginSurface'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
@@ -647,20 +647,21 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const componentLocked = !access || !isEnabled || savingComponent || isBusy || toggling
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
-  const customCard = CustomComponent ? (
-    <section className="mt-8 px-4 first:mt-6">
-      {entry?.contribution.componentTitleKey && (
-        <div className="mb-2.5">
-          <SettingTitle>{tPlugin(entry.contribution.componentTitleKey)}</SettingTitle>
-        </div>
-      )}
-      <ErrorBoundary>
-        <PluginScopeProvider pluginId={pluginId}>
-          <CustomComponent pluginId={pluginId} enabled={isEnabled} settingsRevision={settingsRevision} />
-        </PluginScopeProvider>
-      </ErrorBoundary>
-    </section>
-  ) : null
+  const customCard =
+    entry && CustomComponent ? (
+      <section className="mt-8 px-4 first:mt-6">
+        {entry?.contribution.componentTitleKey && (
+          <div className="mb-2.5">
+            <SettingTitle>{tPlugin(entry.contribution.componentTitleKey)}</SettingTitle>
+          </div>
+        )}
+        <ErrorBoundary>
+          <PluginSurface entry={entry}>
+            <CustomComponent pluginId={pluginId} enabled={isEnabled} settingsRevision={settingsRevision} />
+          </PluginSurface>
+        </ErrorBoundary>
+      </section>
+    ) : null
 
   const lastSubtitleTextRef = useRef(subtitleText)
 
