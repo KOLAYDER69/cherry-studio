@@ -27,6 +27,7 @@ import {
   npmPackage,
   validateFiles
 } from '../../src/main/features/plugins/package/official/archive'
+import { linkOfficialEntries } from '../../src/main/features/plugins/package/official/link'
 
 export function npmMetadata(target: { pluginId: string; version: string }, sourceSha?: string) {
   return {
@@ -39,6 +40,7 @@ export function npmMetadata(target: { pluginId: string; version: string }, sourc
 
 export function inspectReleaseArchive(bytes: Uint8Array, integrity?: string) {
   const archive = readOfficialArchive(bytes, { integrity })
+  linkOfficialEntries(archive.manifest, archive.files)
   const inventory = Object.keys(archive.files)
     .sort()
     .map((path) => {
