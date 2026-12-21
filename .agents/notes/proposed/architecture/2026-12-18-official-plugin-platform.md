@@ -129,6 +129,20 @@ Startup refresh and manual checks share one conditional request to `https://raw.
 
 Offline startup may use verified installed bytes subject to locally known revocations. Show last refresh time. Offline import requires a matching unexpired cached target. Otherwise allow static inspection only. Delisting prevents new installs. Security revocation also disables activation and fallback. A client offline cannot know about new revocations.
 
+### Community publication and discovery
+
+Publishing a package, listing a version and granting execution are independent decisions. Keep the built-in and official channels above unchanged. In particular, official release jobs accept neither community packages nor registry records. A contributor who wants Cherry to maintain a plugin submits source to the host repository for first-party review.
+
+| Owner | Contract |
+| --- | --- |
+| Author | Keep source and build credentials in the author's repository. Build with any tool, validate the output and publish a prebuilt npm tarball under the author's scope. For example, `alice.notes` maps to `@alice/cherry-plugin-notes`. Reserve `cherry.*`, `builtin.*` and the Cherry npm scope. Identity follows the npm package, never the issue author or a self-declared badge. |
+| SDK and CLI | Share the SDK contracts, manifest and extension validation, archive limits, packaging and verification across channels. Supply versioned tools independently of the desktop release. Keep official naming, provenance, keys and release commands out of the community publishing path. |
+| Registry maintainers | Accept an npm package name through a GitHub Issue in `CherryHQ/cherry-studio-plugins`. Resolve the proposed version, inspect the tarball without executing it and open a review PR. Record the ID, package, exact version, SHA-512 integrity, compatibility and requested capabilities. Update proposals follow the same review path. A newer npm tag alone never updates clients. |
+| Distribution CI | Generate a deterministic static community index from reviewed records. Keep it on a different path from the signed official catalog and immutable schema tags. Removing a listing stops discovery. Retain the identity binding across removal. Never treat a listing as an emergency revocation. |
+| Host | Show source and requested access before consent. Bind installs and updates to the same source and reviewed bytes, recheck compatibility and seek consent for additional access. Reuse download, verification, staging and uninstall mechanics. Only a valid first-party catalog can authorize the official native loader. Community code requires the [sandbox host](2026-12-12-sandbox-plugin-process.md) and explicit grants. Until that host can enforce them, inspection never enables execution. |
+
+Start with npm and reviewed GitHub entries. Defer GitHub Topic discovery, direct Git builds, private registries and a hosted submission service. A discovery service can propose a version later through the same review queue. No registry job needs an npm publishing credential or the official catalog signing key.
+
 ### Access and interaction contracts
 
 Native Server and React code execute in host processes under whole-package trust after signature verification and explicit consent. This is a release decision with real residual risk. Host controls cover mediated calls only. GitHub can execute `gh` via Node with a login environment. Never promise enforceable filesystem isolation or a universal `github.read` switch. Centralize managed writes in the GitHub adapter. If hard isolation is required, delay native rollout until a restricted process, UI and CLI bridge exist.
@@ -231,6 +245,9 @@ GitHub owns a single PR observation per account, host and repository identity. R
 - AC10 — Local, web, queued and duplicate merge observations converge after interruption. Basic archive makes no model call. Requested summaries finish first. Restore does not trigger a second archive. (verification: delivery races, GitHub and Agent owners)
 - AC11 — Active work and linked tasks block automatic archive. Recoverable, shared, dirty, unpushed or unverifiable worktrees survive cleanup. (verification: real Git repositories and SQLite, Workspace owner)
 - AC12 — Migration retries preserve disabled intent, associations with verified provenance, checkouts and history. Conflicts do not transfer ownership. Reinstallation requests fresh consent. (verification: populated profile upgrade, migration owner)
+- AC13 — A community tarball round-trips with its own scoped name. Both directions of channel substitution fail. Modified bytes, mismatched IDs, incompatible engines and reserved namespaces fail without executing package code. (verification: offline npm fixtures, SDK owner)
+- AC14 — Submission and upgrade produce reviewable pins. Only approved records enter the deterministic index. Changed bytes at the same version cannot replace a pin. Unlisting never grants native execution or changes the official catalog. (verification: registry fixtures and workflow replay, distribution owner)
+- AC15 — The client binds a reviewed version to its source, rejects unexpected changes and refuses community execution without a sandbox. A listed package cannot claim official grants. (verification: admission and lifecycle tests, host owner)
 
 ## Risks
 
