@@ -86,9 +86,16 @@ describe('mcpTools execute wrapper', () => {
     expect(callTool).not.toHaveBeenCalled()
   })
 
-  it.each([{ disabledTools: ['t'] }, { disabledAutoApproveTools: ['t'] }])(
-    'rechecks a stale SDK handle and nested tool_invoke after a server change %j',
-    async (change) => {
+  it.each([
+    { change: { disabledTools: ['t'] }, executeError: /disabled/, invokeError: /disabled/ },
+    {
+      change: { disabledAutoApproveTools: ['t'] },
+      executeError: /approval changed/,
+      invokeError: /requires user approval/
+    }
+  ])(
+    'rechecks a stale SDK handle and nested tool_invoke after a server change $change',
+    async ({ change, executeError, invokeError }) => {
       const reg = new ToolRegistry()
       const execute = await registerToolExecute(reg)
       const name = 'mcp__s1__t'
@@ -96,8 +103,8 @@ describe('mcpTools execute wrapper', () => {
       getById.mockReturnValue({ ...activeServer('s1'), ...change })
       callTool.mockResolvedValue({ content: [{ type: 'text', text: 'unexpected execution' }] })
       const options = { toolCallId: 'stale-call', messages: [] }
-      await expect(execute({}, options)).rejects.toThrow(/disabled|approval changed/)
-      await expect(invoke.execute!({ name, params: {} }, options)).rejects.toThrow(/requires user approval/)
+      await expect(execute({}, options)).rejects.toThrow(executeError)
+      await expect(invoke.execute!({ name, params: {} }, options)).rejects.toThrow(invokeError)
       expect(callTool).not.toHaveBeenCalled()
     }
   )

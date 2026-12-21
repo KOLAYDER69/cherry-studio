@@ -52,7 +52,8 @@ function createMcpTool(mcpTool: McpTool, forcePrompt: boolean, server: McpServer
     inputSchema: createMcpInputSchema(mcpTool.inputSchema as JSONSchema7),
     needsApproval: async () => {
       const live = activeMcpServer(mcpTool.serverId)
-      return !live || decideChatMcpTool(live, mcpTool).kind !== 'allow'
+      // Blocked calls are terminated by `execute`; asking for consent cannot unblock them.
+      return !!live && decideChatMcpTool(live, mcpTool).kind === 'ask'
     },
     execute: async (args: Record<string, unknown>, options) => {
       const { toolCallId, abortSignal } = options
