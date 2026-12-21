@@ -219,7 +219,10 @@ function requestProviderImage(url: URL, apiKey?: string, signal?: AbortSignal): 
   })
 }
 
-async function fetchProviderImage(url: URL, options: ImageDownloadOptions): Promise<{ url: URL; response: Response }> {
+async function fetchProviderImage(
+  url: URL,
+  options: ImageDownloadOptions = {}
+): Promise<{ url: URL; response: Response }> {
   const origin = options.baseURL ? URL.parse(options.baseURL)?.origin : undefined
   let apiKey = url.origin === origin ? options.apiKey : undefined
   for (let redirects = 0; ; redirects++) {
@@ -247,9 +250,7 @@ export async function downloadImageAsBase64(
   try {
     // Reject non-http(s) schemes and local/private hosts before fetching (SSRF guard).
     const safeUrl = new URL(sanitizeRemoteUrl(url))
-    const { response, url: finalUrl } = options
-      ? await fetchProviderImage(safeUrl, options)
-      : { response: await net.fetch(safeUrl.href), url: safeUrl }
+    const { response, url: finalUrl } = await fetchProviderImage(safeUrl, options)
     host = finalUrl.host
     if (!response.ok) {
       options?.onHttpError?.(host, response.status)
@@ -283,13 +284,13 @@ export async function downloadImageAsBase64(
 }
 
 /**
- * Download a file URL via Electron's net.fetch and return base64-encoded data.
+ * Download a file URL via Electron's network stack and return base64-encoded data.
  * Enforces MAX_FILE_SIZE_BYTES. Returns null on failure or if the file is too large.
  */
 export async function downloadFileAsBase64(url: string, filename: string): Promise<FileAttachment | null> {
   try {
     // Reject non-http(s) schemes and local/private hosts before fetching (SSRF guard).
-    const response = await net.fetch(sanitizeRemoteUrl(url))
+    const { response } = await fetchProviderImage(new URL(sanitizeRemoteUrl(url)))
     if (!response.ok) {
       logger.warn('Failed to download file', { url, filename, status: response.status })
       return null
