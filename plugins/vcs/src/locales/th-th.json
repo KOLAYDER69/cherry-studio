@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "ปิดใช้งาน",
   "settings.status.enable_hint": "เปิดใช้งานปลั๊กอิน Git ด้านบนเพื่อตรวจสอบสภาพแวดล้อม Git บนเครื่อง",
   "settings.status.install_docs": "ดาวน์โหลด Git",
+  "settings.status.manage_worktrees": "จัดการ worktree และพื้นที่จัดเก็บ",
   "settings.status.missing": "ไม่พบ git",
   "settings.status.missing_hint": "ติดตั้ง Git หรือระบุพาธของไฟล์ git เองด้านล่าง",
   "settings.status.ready": "พร้อมใช้งาน",

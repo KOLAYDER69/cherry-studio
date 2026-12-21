@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "Wyłączona",
   "settings.status.enable_hint": "Włącz wtyczkę Git powyżej, aby sprawdzić lokalne środowisko Git.",
   "settings.status.install_docs": "Pobierz Git",
+  "settings.status.manage_worktrees": "Zarządzaj worktree i pamięcią",
   "settings.status.missing": "Nie znaleziono git",
   "settings.status.missing_hint": "Zainstaluj Git lub podaj poniżej własną ścieżkę do pliku wykonywalnego git.",
   "settings.status.ready": "Gotowe",

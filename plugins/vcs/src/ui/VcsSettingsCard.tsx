@@ -30,7 +30,11 @@ const TONE = {
   error: { band: 'border-error-border bg-error-subtle', chip: 'border-error-border text-error' }
 } as const
 
-export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: PluginSettingsComponentProps) {
+export function VcsSettingsCard({
+  enabled = true,
+  settingsRevision = 0,
+  onOpenLocalStorage
+}: PluginSettingsComponentProps) {
   const { t } = usePluginTranslation()
   const windowApi = useWindow()
   const client = usePluginRpcClient<VcsRpcContract>()
@@ -175,11 +179,27 @@ export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: Plugin
               </div>
             </div>
             <div className="min-w-0 sm:col-span-2">
-              <div className="text-xs leading-4 text-muted-foreground">{t('settings.status.worktrees_root_label')}</div>
-              <div
-                className="mt-0.5 truncate font-mono text-[13px] leading-4.5 text-foreground"
-                title={status.worktreesRoot}>
-                {status.worktreesRoot}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs leading-4 text-muted-foreground">
+                    {t('settings.status.worktrees_root_label')}
+                  </div>
+                  <div
+                    className="mt-0.5 truncate font-mono text-[13px] leading-4.5 text-foreground"
+                    title={status.worktreesRoot}>
+                    {status.worktreesRoot}
+                  </div>
+                </div>
+                {onOpenLocalStorage && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 shrink-0 text-xs"
+                    onClick={onOpenLocalStorage}>
+                    {t('settings.status.manage_worktrees')}
+                  </Button>
+                )}
               </div>
             </div>
           </div>

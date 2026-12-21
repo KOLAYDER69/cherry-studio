@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "Dezactivat",
   "settings.status.enable_hint": "Activează pluginul Git de mai sus pentru a verifica mediul Git local.",
   "settings.status.install_docs": "Descărcări Git",
+  "settings.status.manage_worktrees": "Gestionează worktree-uri și stocarea",
   "settings.status.missing": "git nu a fost găsit",
   "settings.status.missing_hint": "Instalează Git sau specifică mai jos o cale personalizată către executabilul git.",
   "settings.status.ready": "Pregătit",

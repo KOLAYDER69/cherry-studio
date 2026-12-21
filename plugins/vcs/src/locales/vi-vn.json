@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "Đã tắt",
   "settings.status.enable_hint": "Hãy bật plugin Git ở trên để kiểm tra môi trường Git cục bộ.",
   "settings.status.install_docs": "Tải xuống Git",
+  "settings.status.manage_worktrees": "Quản lý worktree & lưu trữ",
   "settings.status.missing": "Không tìm thấy git",
   "settings.status.missing_hint": "Cài đặt Git hoặc chỉ định đường dẫn git tùy chỉnh bên dưới.",
   "settings.status.ready": "Sẵn sàng",

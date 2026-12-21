@@ -1,0 +1,393 @@
+import '@testing-library/jest-dom/vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type * as CherryStudioUiModule from '@cherrystudio/ui'
+
+const {
+  requestMock,
+  onMock,
+  navigateMock,
+  clearCacheShowMock,
+  getExtensionsMock,
+  usePreferenceMock,
+  setPreferenceMock
+} = vi.hoisted(() => ({
+  requestMock: vi.fn(),
+  onMock: vi.fn(() => () => {}),
+  navigateMock: vi.fn(),
+  clearCacheShowMock: vi.fn(),
+  getExtensionsMock: vi.fn(() => []),
+  usePreferenceMock: vi.fn(),
+  setPreferenceMock: vi.fn()
+}))
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, string | number>) => (params ? `${key}:${JSON.stringify(params)}` : key)
+  })
+}))
+
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => navigateMock
+}))
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: requestMock,
+    on: onMock
+  }
+}))
+
+vi.mock('@data/hooks/usePreference', () => ({
+  usePreference: usePreferenceMock
+}))
+
+vi.mock('@renderer/hooks/useTheme', () => ({
+  useTheme: () => ({ theme: 'light' })
+}))
+
+vi.mock('@renderer/services/plugins/uiPluginRegistry', () => ({
+  uiPluginRegistry: {
+    getExtensions: getExtensionsMock
+  },
+  useUiPluginRegistrySnapshot: () => ({ version: 1 }),
+  usePluginNamespaceTranslation: () => ({
+    t: (key: string, params?: Record<string, string | number>) => (params ? `${key}:${JSON.stringify(params)}` : key)
+  })
+}))
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const actual = await importOriginal<typeof CherryStudioUiModule>()
+  return {
+    ...actual,
+    EmptyState: ({ title, description }: { title?: string; description?: string }) => (
+      <div>
+        <div>{title}</div>
+        <div>{description}</div>
+      </div>
+    ),
+    SearchInput: ({
+      value,
+      onChange,
+      placeholder,
+      containerClassName
+    }: {
+      value?: string
+      onChange?: React.ChangeEventHandler<HTMLInputElement>
+      placeholder?: string
+      containerClassName?: string
+    }) => (
+      <div className={containerClassName}>
+        <input value={value} onChange={onChange} placeholder={placeholder} />
+      </div>
+    ),
+    Skeleton: ({ className }: { className?: string }) => <div className={className} />,
+    ToggleGroup: ({
+      children,
+      value,
+      onValueChange,
+      'aria-label': ariaLabel
+    }: {
+      children: React.ReactNode
+      value?: string
+      onValueChange?: (value: string) => void
+      'aria-label'?: string
+    }) => (
+      <div role="radiogroup" aria-label={ariaLabel} data-value={value}>
+        {Array.isArray(children)
+          ? children.map((child: React.ReactElement<{ value?: string; onClick?: () => void }>) =>
+              child && typeof child === 'object' && 'props' in child
+                ? {
+                    ...child,
+                    props: {
+                      ...child.props,
+                      onClick: () => {
+                        if (child.props.value) onValueChange?.(child.props.value)
+                      }
+                    }
+                  }
+                : child
+            )
+          : children}
+      </div>
+    ),
+    ToggleGroupItem: ({
+      children,
+      onClick
+    }: {
+      children: React.ReactNode
+      value: string
+      className?: string
+      onClick?: () => void
+    }) => (
+      <button type="button" role="radio" aria-checked={false} onClick={onClick}>
+        {children}
+      </button>
+    )
+  }
+})
+
+vi.mock('../DataSettingsSelect', () => ({
+  DataSettingsSelect: ({
+    label,
+    value,
+    onChange,
+    options
+  }: {
+    label: string
+    value: number
+    onChange: (value: number) => void
+    options: Array<{ value: number; label: string }>
+  }) => (
+    <select aria-label={label} value={String(value)} onChange={(event) => onChange(Number(event.target.value))}>
+      {options.map((option) => (
+        <option key={option.value} value={String(option.value)}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  )
+}))
+
+vi.mock('../ClearCachePopup', () => ({
+  default: { show: clearCacheShowMock }
+}))
+
+vi.mock('@renderer/components/SettingsPrimitives', () => ({
+  SettingDivider: () => <hr />,
+  SettingGroup: ({ children, id }: { children: React.ReactNode; id?: string }) => <section id={id}>{children}</section>,
+  SettingRow: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  SettingRowTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  SettingsPageHeader: ({ title }: { title: React.ReactNode }) => <h1>{title}</h1>,
+  SettingTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
+}))
+
+import LocalStorageSettings from '../LocalStorageSettings/LocalStorageSettings'
+
+const mockOverview = {
+  disk: { freeBytes: 1024 * 1024 * 1024, totalBytes: 10 * 1024 * 1024 * 1024 },
+  categories: [
+    { key: 'worktrees', bytes: 2048, completeness: 'complete' },
+    { key: 'repos', bytes: 4096, completeness: 'complete' },
+    { key: 'app_data', bytes: 1024, completeness: 'complete' },
+    { key: 'models_dependencies', bytes: 512, completeness: 'complete' },
+    { key: 'cache_logs', bytes: 256, completeness: 'complete' }
+  ],
+  totalBytes: 7936,
+  completeness: 'complete',
+  paths: {
+    appDataPath: '/Users/dev/appData',
+    worktreesRoot: '/Users/dev/.cherrystudio/worktrees',
+    reposRoot: '/Users/dev/.cherrystudio/repos',
+    homePath: '/Users/dev'
+  },
+  clonedRepos: [
+    {
+      name: 'unused-repo',
+      displayPath: 'github.com/org/unused-repo',
+      path: '/Users/dev/.cherrystudio/repos/github.com/org/unused-repo',
+      sizeBytes: 4096,
+      sizeCompleteness: 'complete',
+      inUse: false,
+      hasActiveCloneLock: false,
+      boundWorkspaceCount: 0,
+      boundEnvironmentCount: 0
+    }
+  ]
+}
+
+const mockSnapshot = {
+  worktreesRoot: '/Users/dev/.cherrystudio/worktrees',
+  environments: [
+    {
+      id: 'env-active',
+      name: 'repo (feat/live)',
+      branch: 'feat/live',
+      path: '/Users/dev/.cherrystudio/worktrees/repo/live',
+      pluginId: 'cherry.vcs',
+      provisionerId: 'git-worktree',
+      workspaceId: 'ws-1',
+      workspaceName: 'cherry-studio',
+      workspacePath: '/repo',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      pathStatus: 'exists',
+      sizeBytes: 1024,
+      sizeCompleteness: 'complete',
+      inUse: true,
+      claimedByWorkspace: false,
+      boundSessions: [{ id: 's-1', name: 'Live session', trashed: false }],
+      status: 'in_use',
+      releaseAvailable: false,
+      risks: [],
+      releaseOptions: []
+    },
+    {
+      id: 'env-safe',
+      name: 'repo (feat/safe)',
+      branch: 'feat/safe',
+      path: '/Users/dev/.cherrystudio/worktrees/repo/safe',
+      pluginId: 'cherry.vcs',
+      provisionerId: 'git-worktree',
+      workspaceId: 'ws-1',
+      workspaceName: 'cherry-studio',
+      workspacePath: '/repo',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      pathStatus: 'exists',
+      sizeBytes: 512,
+      sizeCompleteness: 'complete',
+      inUse: false,
+      claimedByWorkspace: false,
+      boundSessions: [],
+      status: 'safe',
+      releaseAvailable: true,
+      risks: [],
+      releaseOptions: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }]
+    },
+    {
+      id: 'env-risky',
+      name: 'repo (feat/risky)',
+      branch: 'feat/risky',
+      path: '/Users/dev/.cherrystudio/worktrees/repo/risky',
+      pluginId: 'cherry.vcs',
+      provisionerId: 'git-worktree',
+      workspaceId: 'ws-1',
+      workspaceName: 'cherry-studio',
+      workspacePath: '/repo',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      pathStatus: 'exists',
+      sizeBytes: 512,
+      sizeCompleteness: 'complete',
+      inUse: false,
+      claimedByWorkspace: false,
+      boundSessions: [],
+      status: 'risky',
+      releaseAvailable: true,
+      risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 3 } }],
+      releaseOptions: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }]
+    }
+  ],
+  orphanDirectories: [
+    {
+      name: 'orphan-dir',
+      path: '/Users/dev/.cherrystudio/worktrees/orphan-dir',
+      sizeBytes: 256,
+      sizeCompleteness: 'complete',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    }
+  ]
+}
+
+describe('LocalStorageSettings', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    usePreferenceMock.mockReturnValue([0, setPreferenceMock])
+    requestMock.mockImplementation((route: string) => {
+      if (route === 'app.local_storage.inspect_overview') return Promise.resolve(mockOverview)
+      if (route === 'app.local_storage.list_environments') return Promise.resolve(mockSnapshot)
+      if (route === 'app.local_storage.clean_safe_environments') {
+        return Promise.resolve({ releasedCount: 1, failedCount: 0, freedBytes: 512 })
+      }
+      if (route === 'agent.workspace.environment.inspect_release') {
+        return Promise.resolve({
+          available: true,
+          inUse: false,
+          pluginId: 'cherry.vcs',
+          risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 3 } }],
+          options: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }]
+        })
+      }
+      return Promise.resolve(undefined)
+    })
+  })
+
+  it('renders overview, keeps active environment release disabled, and filters environments', async () => {
+    render(<LocalStorageSettings />)
+    await waitFor(() => expect(screen.getByText('feat/live')).toBeInTheDocument())
+
+    const activeRow = screen.getByTestId('local-storage-env-env-active')
+    expect(activeRow.querySelector('button[disabled]')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('radio', { name: /settings\.data\.local_storage\.filter\.orphan/ }))
+    expect(screen.queryByText('feat/live')).not.toBeInTheDocument()
+    expect(screen.getByText('orphan-dir')).toBeInTheDocument()
+  })
+
+  it('runs clean safe batch action through IPC', async () => {
+    render(<LocalStorageSettings />)
+    await waitFor(() => expect(screen.getByText('feat/safe')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /settings\.data\.local_storage\.action\.clean_safe/ }))
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('app.local_storage.clean_safe_environments'))
+  })
+
+  it('opens release modal for risky environment and force releases after confirmation', async () => {
+    render(<LocalStorageSettings />)
+    await waitFor(() => expect(screen.getByText('feat/risky')).toBeInTheDocument())
+
+    const riskyRow = screen.getByTestId('local-storage-env-env-risky')
+    const releaseBtn = Array.from(riskyRow.querySelectorAll('button')).find(
+      (btn) => btn.textContent === 'settings.data.local_storage.action.release'
+    )!
+    fireEvent.click(releaseBtn)
+
+    await waitFor(() => expect(screen.getByText('settings.data.local_storage.modal.risks_heading')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'settings.data.local_storage.modal.confirm_force_delete' }))
+
+    await waitFor(() =>
+      expect(requestMock).toHaveBeenCalledWith('agent.workspace.environment.release', {
+        environmentId: 'env-risky',
+        keepFiles: false,
+        force: true,
+        options: { deleteBranch: false },
+        confirmedRisks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 3 } }]
+      })
+    )
+  })
+
+  it('renders plugin settings contributed through localStorageSettingsSlot', async () => {
+    getExtensionsMock.mockReturnValueOnce([
+      {
+        pluginId: 'cherry.vcs',
+        contribution: {
+          id: 'worktree-settings',
+          titleKey: 'settings.section.worktree',
+          schema: [
+            {
+              key: 'worktree.rootDir',
+              type: 'string',
+              inputKind: 'directory',
+              labelKey: 'settings.worktree.root_dir.label',
+              defaultValue: ''
+            }
+          ]
+        }
+      }
+    ] as never)
+    requestMock.mockImplementation((route: string) => {
+      if (route === 'app.local_storage.inspect_overview') return Promise.resolve(mockOverview)
+      if (route === 'app.local_storage.list_environments') return Promise.resolve(mockSnapshot)
+      if (route === 'plugin.settings.get') return Promise.resolve({ generation: 1, values: {} })
+      return Promise.resolve(undefined)
+    })
+
+    render(<LocalStorageSettings />)
+    await waitFor(() => expect(screen.getByText('settings.section.worktree')).toBeInTheDocument())
+    expect(screen.getByText('settings.worktree.root_dir.label')).toBeInTheDocument()
+  })
+
+  it('renders auto-release retention select and updates preference value', async () => {
+    render(<LocalStorageSettings />)
+    await waitFor(() => expect(screen.getByText('feat/safe')).toBeInTheDocument())
+
+    const select = screen.getByLabelText('settings.data.local_storage.auto_release.label')
+    expect(select).toHaveValue('0')
+    expect(screen.getByRole('option', { name: 'settings.data.local_storage.auto_release.off' })).toBeInTheDocument()
+
+    fireEvent.change(select, { target: { value: '14' } })
+    expect(setPreferenceMock).toHaveBeenCalledWith(14)
+  })
+})

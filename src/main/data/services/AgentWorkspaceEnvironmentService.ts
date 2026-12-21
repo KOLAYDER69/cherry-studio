@@ -59,6 +59,33 @@ export interface SafePathVariants {
   readonly canonical: boolean
 }
 
+export interface AgentWorkspaceEnvironmentBoundSession {
+  readonly id: string
+  readonly name: string
+  readonly trashed: boolean
+}
+
+export interface AgentWorkspaceEnvironmentDetail extends AgentWorkspaceEnvironmentEntity {
+  readonly workspaceName: string | null
+  readonly workspacePath: string | null
+  readonly branch: string | null
+  readonly boundSessions: AgentWorkspaceEnvironmentBoundSession[]
+}
+
+function extractBranchFromProvisionerState(raw: string | null): string | null {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (parsed && typeof parsed === 'object' && 'branch' in parsed) {
+      const branch = (parsed as { branch?: unknown }).branch
+      if (typeof branch === 'string' && branch.trim()) return branch.trim()
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 /** Resolves path variants while isolating per-path permission errors such as EACCES. */
 export function resolvePathVariantsSafe(rawPath: string): SafePathVariants {
   const resolved = path.resolve(rawPath)
@@ -272,6 +299,51 @@ export class AgentWorkspaceEnvironmentService {
       .orderBy(asc(agentWorkspaceEnvironmentTable.createdAt), asc(agentWorkspaceEnvironmentTable.id))
       .all()
       .map(rowToAgentWorkspaceEnvironment)
+  }
+
+  /** Unreleased environments across all workspaces with parent workspace metadata, branch, and bound sessions. */
+  listAllActiveWithDetails(): AgentWorkspaceEnvironmentDetail[] {
+    const db = application.get('DbService').getDb()
+    const rows = db
+      .select({
+        environment: agentWorkspaceEnvironmentTable,
+        workspaceName: agentWorkspaceTable.name,
+        workspacePath: agentWorkspaceTable.path
+      })
+      .from(agentWorkspaceEnvironmentTable)
+      .leftJoin(agentWorkspaceTable, eq(agentWorkspaceEnvironmentTable.workspaceId, agentWorkspaceTable.id))
+      .where(isNull(agentWorkspaceEnvironmentTable.releasedAt))
+      .orderBy(desc(agentWorkspaceEnvironmentTable.updatedAt), asc(agentWorkspaceEnvironmentTable.id))
+      .all()
+    if (rows.length === 0) return []
+
+    const envIds = rows.map((row) => row.environment.id)
+    const sessionRows = db
+      .select({
+        id: sessionsTable.id,
+        name: sessionsTable.name,
+        environmentId: sessionsTable.environmentId,
+        deletedAt: sessionsTable.deletedAt
+      })
+      .from(sessionsTable)
+      .where(inArray(sessionsTable.environmentId, envIds))
+      .all()
+
+    const sessionsByEnv = new Map<string, AgentWorkspaceEnvironmentBoundSession[]>()
+    for (const session of sessionRows) {
+      if (!session.environmentId) continue
+      const list = sessionsByEnv.get(session.environmentId) ?? []
+      list.push({ id: session.id, name: session.name, trashed: session.deletedAt !== null })
+      sessionsByEnv.set(session.environmentId, list)
+    }
+
+    return rows.map(({ environment, workspaceName, workspacePath }) => ({
+      ...rowToAgentWorkspaceEnvironment(environment),
+      workspaceName: workspaceName ?? null,
+      workspacePath: workspacePath ?? null,
+      branch: extractBranchFromProvisionerState(environment.provisionerStateJson),
+      boundSessions: sessionsByEnv.get(environment.id) ?? []
+    }))
   }
 
   /** Paths of all unreleased environments across workspaces. */

@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "已停用",
   "settings.status.enable_hint": "請先啟用上方 Git 插件以執行本機 Git 環境檢查。",
   "settings.status.install_docs": "Git 下載頁面",
+  "settings.status.manage_worktrees": "管理工作樹與儲存",
   "settings.status.missing": "找不到 git",
   "settings.status.missing_hint": "請安裝 Git 或於下方指定自訂 git 執行檔路徑。",
   "settings.status.ready": "已就緒",

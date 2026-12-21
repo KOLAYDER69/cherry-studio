@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "已禁用",
   "settings.status.enable_hint": "请先启用右上角 Git 插件以检测本地 Git 环境。",
   "settings.status.install_docs": "Git 下载页面",
+  "settings.status.manage_worktrees": "管理工作树与存储",
   "settings.status.missing": "未找到 git",
   "settings.status.missing_hint": "请安装 Git 或在下方指定自定义 git 可执行文件路径。",
   "settings.status.ready": "已就绪",

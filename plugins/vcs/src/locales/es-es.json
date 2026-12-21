@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "Desactivado",
   "settings.status.enable_hint": "Activa el plugin Git arriba para comprobar el entorno Git local.",
   "settings.status.install_docs": "Descargas de Git",
+  "settings.status.manage_worktrees": "Gestionar worktrees y almacenamiento",
   "settings.status.missing": "git no encontrado",
   "settings.status.missing_hint": "Instala Git o especifica una ruta personalizada al binario de git abajo.",
   "settings.status.ready": "Listo",

@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "Отключён",
   "settings.status.enable_hint": "Включите плагин Git выше, чтобы проверить локальное окружение Git.",
   "settings.status.install_docs": "Скачать Git",
+  "settings.status.manage_worktrees": "Управление worktree и хранилищем",
   "settings.status.missing": "git не найден",
   "settings.status.missing_hint": "Установите Git или укажите путь к бинарному файлу git ниже.",
   "settings.status.ready": "Готово",

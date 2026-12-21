@@ -8,6 +8,11 @@ import {
   CACHE_CLEANUP_SIZE_ACCURACIES,
   CACHE_CLEANUP_SIZE_COMPLETENESS
 } from '../../types/cacheCleanup'
+import {
+  LocalStorageCleanSafeResultSchema,
+  LocalStorageEnvironmentsSnapshotSchema,
+  LocalStorageOverviewSchema
+} from '../../types/localStorage'
 import { USER_DATA_RELOCATION_VALIDATION_REASONS } from '../../types/userDataRelocation'
 import { isStableReleaseVersion } from '../../utils/releaseNotes'
 import { defineRoute } from '../define'
@@ -92,6 +97,26 @@ export const appRequestSchemas = {
         })
       )
     })
+  }),
+  'app.local_storage.inspect_overview': defineRoute({
+    input: z.void(),
+    output: LocalStorageOverviewSchema
+  }),
+  'app.local_storage.list_environments': defineRoute({
+    input: z.void(),
+    output: LocalStorageEnvironmentsSnapshotSchema
+  }),
+  'app.local_storage.clean_safe_environments': defineRoute({
+    input: z.void(),
+    output: LocalStorageCleanSafeResultSchema
+  }),
+  'app.local_storage.remove_orphan_directory': defineRoute({
+    input: z.strictObject({ path: z.string().min(1) }),
+    output: z.void()
+  }),
+  'app.local_storage.remove_cloned_repo': defineRoute({
+    input: z.strictObject({ path: z.string().min(1) }),
+    output: z.void()
   }),
   'app.relaunch': defineRoute({ input: z.void(), output: z.void() }),
   // `resolve` expands a leading `~` to the home directory before resolving to an absolute path.

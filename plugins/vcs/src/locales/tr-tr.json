@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "Devre dışı",
   "settings.status.enable_hint": "Yerel Git ortamını denetlemek için yukarıdan Git eklentisini etkinleştirin.",
   "settings.status.install_docs": "Git İndirmeleri",
+  "settings.status.manage_worktrees": "Worktree ve depolamayı yönet",
   "settings.status.missing": "git bulunamadı",
   "settings.status.missing_hint": "Git yükleyin veya aşağıda özel bir git yürütülebilir dosya yolu belirtin.",
   "settings.status.ready": "Hazır",

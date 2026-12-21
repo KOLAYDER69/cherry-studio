@@ -173,7 +173,17 @@ export interface PluginSettingsComponentProps {
   readonly pluginId: string
   readonly enabled?: boolean
   readonly settingsRevision?: number
+  readonly onOpenLocalStorage?: () => void
 }
+
+export interface LocalStorageSettingsSlotContribution extends SlotContributionBase {
+  readonly titleKey?: string
+  readonly schema: readonly SettingsFieldSchema[]
+}
+
+export const localStorageSettingsSlot = defineSlot<LocalStorageSettingsSlotContribution>(
+  'settings.data.localStorage.settings'
+)
 
 export interface PluginSettingsContribution {
   readonly titleKey: string

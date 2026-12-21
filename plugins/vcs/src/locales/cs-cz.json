@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "Zakázáno",
   "settings.status.enable_hint": "Chcete-li zkontrolovat místní prostředí Git, povolte výše plugin Git.",
   "settings.status.install_docs": "Stáhnout Git",
+  "settings.status.manage_worktrees": "Spravovat worktree a úložiště",
   "settings.status.missing": "git nenalezen",
   "settings.status.missing_hint": "Nainstalujte Git nebo níže zadejte vlastní cestu ke spustitelnému souboru git.",
   "settings.status.ready": "Připraveno",

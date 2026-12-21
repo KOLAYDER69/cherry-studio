@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "Ανενεργό",
   "settings.status.enable_hint": "Ενεργοποιήστε το πρόσθετο Git παραπάνω για έλεγχο του τοπικού περιβάλλοντος Git.",
   "settings.status.install_docs": "Λήψη Git",
+  "settings.status.manage_worktrees": "Διαχείριση worktree & αποθήκευσης",
   "settings.status.missing": "Δεν βρέθηκε το git",
   "settings.status.missing_hint": "Εγκαταστήστε το Git ή ορίστε μια προσαρμοσμένη διαδρομή για το git παρακάτω.",
   "settings.status.ready": "Έτοιμο",

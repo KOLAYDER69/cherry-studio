@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "無効",
   "settings.status.enable_hint": "ローカルの Git 環境を確認するには、上の Git プラグインを有効にしてください。",
   "settings.status.install_docs": "Git ダウンロード",
+  "settings.status.manage_worktrees": "ワークツリーとストレージを管理",
   "settings.status.missing": "git が見つかりません",
   "settings.status.missing_hint": "Git をインストールするか、下でカスタムの git パスを指定してください。",
   "settings.status.ready": "準備完了",

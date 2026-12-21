@@ -71,6 +71,7 @@
   "settings.status.disabled_badge": "Disabled",
   "settings.status.enable_hint": "Enable the Git plugin above to run live Git environment checks.",
   "settings.status.install_docs": "Git Downloads",
+  "settings.status.manage_worktrees": "Manage worktrees & storage",
   "settings.status.missing": "git not found",
   "settings.status.missing_hint": "Install Git or specify a custom git binary path below.",
   "settings.status.ready": "Ready",

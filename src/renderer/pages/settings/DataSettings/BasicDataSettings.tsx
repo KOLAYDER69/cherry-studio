@@ -27,16 +27,10 @@ import { LOG_RETENTION_DAYS } from '@shared/types/logger'
 import type { UserDataRelocationValidationReason } from '@shared/types/userDataRelocation'
 
 import BackupPopup from './BackupPopup'
-import ClearCachePopup from './ClearCachePopup'
 import { DataSettingsSelect } from './DataSettingsSelect'
 import { dataSettingsActionsClassName, dataSettingsFirstGroupClassName } from './dataSettingsStyles'
-import {
-  beginLegacyV1Cleanup,
-  clearLegacyV1BrowserData,
-  finalizeLegacyV1Cleanup,
-  mergeLegacyV1CleanupResults
-} from './legacyV1BrowserData'
 import RestorePopup from './RestorePopup'
+import { useClearCacheAction } from './useClearCacheAction'
 
 const DATA_SETTINGS_SUBTLE_TEXT_COLOR = 'var(--foreground-tertiary)'
 const logger = loggerService.withContext('BasicDataSettings')
@@ -45,7 +39,6 @@ const BasicDataSettings: React.FC = () => {
   const { t } = useTranslation()
   const [appInfo, setAppInfo] = useState<AppInfo>()
   const [cacheSize, setCacheSize] = useState<CacheCleanupSizeSnapshot | null>()
-  const [clearingCache, setClearingCache] = useState(false)
   const { theme } = useTheme()
   const [skipBackupFile, setSkipBackupFile] = usePreference('data.backup.general.skip_backup_file')
   const [enableDataCollection, setEnableDataCollection] = usePreference('app.privacy.data_collection.enabled')
@@ -59,6 +52,7 @@ const BasicDataSettings: React.FC = () => {
       setCacheSize(null)
     }
   }, [])
+  const { clearingCache, handleClearCache } = useClearCacheAction({ onComplete: () => void refreshCacheSize() })
 
   useEffect(() => {
     void ipcApi.request('app.get_info').then(setAppInfo)
@@ -196,66 +190,6 @@ const BasicDataSettings: React.FC = () => {
     } else {
       void ipcApi.request('system.shell.open_path', path)
     }
-  }
-
-  const handleClearCache = () => {
-    if (clearingCache) return
-
-    void ClearCachePopup.show({
-      onClear: async (groups) => {
-        setClearingCache(true)
-        try {
-          const legacyRequested = groups.includes('legacy_v1')
-          const legacyMarkerReady = !legacyRequested || beginLegacyV1Cleanup()
-          const runnableGroups = legacyMarkerReady ? groups : groups.filter((group) => group !== 'legacy_v1')
-          const mainResult =
-            runnableGroups.length > 0
-              ? await ipcApi.request('app.cache_cleanup.run', { groups: runnableGroups })
-              : { results: [] }
-          const results = [...mainResult.results]
-
-          if (legacyRequested && legacyMarkerReady) {
-            const legacyIndex = results.findIndex(({ group }) => group === 'legacy_v1')
-            const mainLegacyResult = results[legacyIndex]
-            if (mainLegacyResult) {
-              try {
-                results[legacyIndex] = finalizeLegacyV1Cleanup(
-                  mergeLegacyV1CleanupResults(
-                    mainLegacyResult,
-                    await clearLegacyV1BrowserData(() =>
-                      toast.warning(t('settings.data.clear_cache.waiting_for_legacy_database'))
-                    )
-                  )
-                )
-              } catch (error) {
-                logger.error('Legacy browser data cleanup failed', error as Error)
-                results[legacyIndex] = { group: 'legacy_v1', status: 'failed' }
-              }
-            }
-          } else if (legacyRequested) {
-            results.push({ group: 'legacy_v1', status: 'failed' })
-          }
-
-          const remaining = groups.filter(
-            (group) =>
-              !results.some((result) => result.group === group && ['cleared', 'not_found'].includes(result.status))
-          )
-          if (remaining.length > 0) {
-            toast.warning(t('settings.data.clear_cache.partial_success'))
-          } else {
-            toast.success(t('settings.data.clear_cache.success'))
-          }
-          return remaining
-        } catch (error) {
-          logger.error('Cache cleanup failed', error as Error)
-          toast.error(t('settings.data.clear_cache.error'))
-          return groups
-        } finally {
-          setClearingCache(false)
-          void refreshCacheSize()
-        }
-      }
-    })
   }
 
   const handleDataReset = async () => {
