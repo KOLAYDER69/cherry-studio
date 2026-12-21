@@ -13,6 +13,7 @@ import {
   assetUrl,
   catalogHeader,
   maxCatalogBytes,
+  pinnedCatalogKey,
   verifyCatalog,
   verifyOfficialRelease
 } from '../../src/main/features/plugins/package/official/trust'
@@ -43,6 +44,11 @@ async function checkpoint(path: string, value: Catalog) {
 }
 
 const cli = run.bind(null, catalog.publicKey)
+
+it('requires the protected variable to match the host catalog pin', () => {
+  expect(run(pinnedCatalogKey(), undefined, 'verify-pin')).toEqual({ verified: true })
+  expect(() => run(catalog.publicKey, undefined, 'verify-pin')).toThrow('Unexpected catalog')
+}, 30000)
 
 function fixture(source = 'throw new Error("never import"); export default {}') {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-release-'))
