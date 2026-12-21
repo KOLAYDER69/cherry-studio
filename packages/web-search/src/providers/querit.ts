@@ -102,7 +102,7 @@ export const querit: WebSearchProviderModule = {
         QueritSearchResponseSchema,
         (value) => checkQueritError(context, value)
       )
-      return payload.results.result.flatMap((item) => {
+      return payload.results.result.slice(0, call.config.maxResults).flatMap((item) => {
         const url = item.url?.trim()
         return url
           ? [
