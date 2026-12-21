@@ -94,10 +94,12 @@ const installErrorKeys = {
   unsupported: 'local_agents.install_error.unsupported',
   missing_runtime: 'local_agents.install_error.missing_runtime',
   managed_runtime: 'local_agents.install_error.managed_runtime',
+  incompatible_runtime: 'local_agents.install_error.incompatible_runtime',
+  package_resolution: 'local_agents.install_error.package_resolution',
   failed: 'local_agents.install_error.failed',
   not_detected: 'local_agents.install_error.not_detected',
   stopping: 'local_agents.install_error.stopping'
-} as const
+} as const satisfies Record<Extract<LocalAgentInstallResult, { ok: false }>['reason'], string>
 
 const uninstallErrorKeys = {
   busy: 'local_agents.uninstall_error.busy',
@@ -571,7 +573,10 @@ export function LocalAgentDirectory({
                 id="local-agents-auto-update"
                 size="sm"
                 checked={autoUpdate}
-                onCheckedChange={(checked) => void setAutoUpdate(checked === true)}
+                onCheckedChange={(checked) => {
+                  // usePreference rolls back and logs persistence errors; swallow here to avoid unhandled rejections.
+                  void setAutoUpdate(checked === true).catch(() => {})
+                }}
               />
               <label htmlFor="local-agents-auto-update" className="min-w-0 flex-1 cursor-pointer truncate select-none">
                 {t('local_agents.auto_update')}

@@ -148,6 +148,20 @@ export function formatInstallErrorDetail(raw: string): string {
   return filtered.join('\n').trim().slice(-2000)
 }
 
+function classifyInstallFailureReason(detail: string): 'package_resolution' | 'incompatible_runtime' | 'failed' {
+  if (/^\s*npm (?:error|ERR!) (?:code EBADENGINE\b|engine Unsupported engine\b)/m.test(detail)) {
+    return 'incompatible_runtime'
+  }
+  if (
+    /^\s*npm (?:error|ERR!) (?:code (?:ETARGET|E404)\b|(?:notarget|404)\b)/m.test(detail) ||
+    /^\s*(?:×\s*)?No solution found when resolving dependencies\b/m.test(detail) ||
+    /^\s*(?:╰─▶\s*)?Because .+ was not found in the package registry\b/m.test(detail)
+  ) {
+    return 'package_resolution'
+  }
+  return 'failed'
+}
+
 @Injectable('LocalAgentInstallService')
 @ServicePhase(Phase.Background)
 @DependsOn(['BinaryManager'])
@@ -194,7 +208,8 @@ export class LocalAgentInstallService extends BaseService {
 
   async checkEnabledAgentsForAutoUpdate(): Promise<void> {
     if (this.autoUpdatePass) return this.autoUpdatePass
-    const pass = (async () => {
+    let settled = false
+    const runPass = async (): Promise<void> => {
       try {
         if (this.abort.signal.aborted || !this.isAutoUpdateEnabled()) return
         this.failedAutoUpgradeVersions.clear()
@@ -209,10 +224,14 @@ export class LocalAgentInstallService extends BaseService {
       } catch (error) {
         logger.warn('Scheduled local agent auto-update check failed', { error })
       } finally {
+        settled = true
         this.autoUpdatePass = undefined
       }
-    })()
-    this.autoUpdatePass = pass
+    }
+    const pass = runPass()
+    if (!settled) {
+      this.autoUpdatePass = pass
+    }
     return pass
   }
 
@@ -349,7 +368,7 @@ export class LocalAgentInstallService extends BaseService {
       logger.info('Auto-upgraded local agent CLI', { presetId, targetVersion })
       return
     }
-    if (result.reason === 'stopping' || this.busyInstallResults.has(result) || this.hasBusyAgentSessions([presetId])) {
+    if (result.reason === 'stopping' || this.busyInstallResults.has(result)) {
       logger.debug('Deferred auto-update for local agent CLI', { presetId, targetVersion, reason: result.reason })
       return
     }
@@ -929,13 +948,14 @@ export class LocalAgentInstallService extends BaseService {
       if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
       const detail = formatInstallErrorDetail(error instanceof Error ? error.message : String(error))
       logger.warn('System agent installation failed', { presetId, detail })
-      return { ok: false, reason: 'failed', detail }
+      return { ok: false, reason: classifyInstallFailureReason(detail), detail }
     }
   }
 
   private async verifyInstalledExecutable(executablePath: string, env: Record<string, string>): Promise<void> {
     try {
-      await this.run(executablePath, ['--version'], env, 15_000, true)
+      const output = await this.run(executablePath, ['--version'], env, 15_000, true)
+      if (!output.trim()) throw new Error('Executable exited without version output')
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       throw new Error(`Installed executable failed verification (--version): ${detail}`)
@@ -1089,7 +1109,7 @@ export class LocalAgentInstallService extends BaseService {
         clearTimeout(timer)
         this.children.delete(child)
         if (code === 0) resolve(includeStderr ? `${stdout.read()}\n${stderr.read()}` : stdout.read())
-        else reject(new Error(stderr.read() || `Installer exited with code ${code}`))
+        else reject(new Error(stderr.read().trim() || stdout.read().trim() || `Installer exited with code ${code}`))
       })
     })
   }
