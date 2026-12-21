@@ -173,6 +173,16 @@ describe('parseGitHubRemoteUrl', () => {
       owner: 'org',
       repo: 'app'
     })
+    expect(parseGitHubRemoteUrl('https://github.com/CherryHQ/cherry-studio.git/')).toEqual({
+      host: 'github.com',
+      owner: 'CherryHQ',
+      repo: 'cherry-studio'
+    })
+    expect(parseGitHubRemoteUrl('git@github.com:CherryHQ/cherry-studio.git/')).toEqual({
+      host: 'github.com',
+      owner: 'CherryHQ',
+      repo: 'cherry-studio'
+    })
     expect(parseGitHubRemoteUrl('git@gitlab.com:group/project.git')).toBeNull()
     expect(parseGitHubRemoteUrl('https://bitbucket.org/team/repo.git')).toBeNull()
   })
