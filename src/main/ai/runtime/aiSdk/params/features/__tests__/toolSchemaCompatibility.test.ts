@@ -2294,6 +2294,42 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(notification?.message).not.toContain('working_lookup')
     })
 
+    it('omits a tool whose recursive property precedes a malformed nested resource id with a local reference', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const brokenSchema: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          recursive: { $ref: '#/$defs/Node' },
+          value: number,
+          nested: {
+            $id: 'http://[::1',
+            type: 'object',
+            properties: { value: string, selected: { $ref: '#/properties/value' } }
+          }
+        },
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      }
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          broken_lookup: tool({ inputSchema: jsonSchema(brokenSchema) }),
+          working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { value: string } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+      const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(notification?.message).toContain('broken_lookup')
+      expect(notification?.message).not.toContain('working_lookup')
+    })
+
     it('preserves a pointer into an object before its nullable type array is expanded', async () => {
       const { model, requests } = await captureGoogleTools()
       const schema: JSONSchema7 = {

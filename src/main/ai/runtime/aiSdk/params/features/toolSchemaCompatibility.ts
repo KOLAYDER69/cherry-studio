@@ -57,6 +57,7 @@ import { application } from '@application'
 import { definePlugin } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import {
+  hasMalformedSchemaResourceId,
   hasSchemaResourceId,
   normalizeRootObjectSchema,
   resolveLocalPointer,
@@ -532,7 +533,21 @@ function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget 
     }
     return false
   }
-  return visit(root) === true
+  const hasMalformedScopedRef = (node: unknown, malformedScope = false, seen = new WeakSet<object>()): boolean => {
+    if (typeof node !== 'object' || node === null || seen.has(node)) return false
+    seen.add(node)
+    const record = node as Record<string, unknown>
+    const nextMalformed = malformedScope || (node !== root && hasMalformedSchemaResourceId(record))
+    if (nextMalformed && typeof record.$ref === 'string') return true
+    return Object.values(record).some((value) =>
+      Array.isArray(value)
+        ? value.some((item) => hasMalformedScopedRef(item, nextMalformed, seen))
+        : hasMalformedScopedRef(value, nextMalformed, seen)
+    )
+  }
+  const result = visit(root)
+  // Valid scoped/external refs keep the SDK recursive fallback, but malformed ids scoping a $ref must still be omitted.
+  return result === true || (result === 'recursive' && hasMalformedScopedRef(root))
 }
 
 function normalizeReachableGeminiAnyOf(root: JSONSchema7, toolName: string): JSONSchema7 {
