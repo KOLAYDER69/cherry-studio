@@ -73,13 +73,13 @@ export async function readPayload(id: string, digest: string): Promise<OfficialP
 }
 
 // The generic package parser must never discover a native entry on disk.
-export async function stagePayload(id: string, digest: string, bytes: Uint8Array) {
+export async function stagePayload(id: string, digest: string, bytes: Uint8Array, mode: 'install' | 'update') {
   const root = officialRoot(id)
   await mkdir(root, { recursive: true, mode: 0o700 })
   const dir = await packagePath(id, digest)
   // A portable install can leave files here before its row commits. Uninstall removes the entire root.
   const entries = await readdir(root)
-  if (entries.some((name) => name !== digest)) throw new Error('Plugin identity already occupied')
+  if (mode === 'install' && entries.some((name) => name !== digest)) throw new Error('Plugin identity already occupied')
   if (entries.includes(digest)) {
     // Retry a crash before the SQLite commit only for the exact staged payload.
     const existing = await readPayload(id, digest)
