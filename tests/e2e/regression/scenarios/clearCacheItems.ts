@@ -188,6 +188,10 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
       localStorage.setItem('persist:cherry-studio', JSON.stringify({ mp118: 'legacy fixture' }))
     })
     await openSettingsSection(page, 'Data')
+    await page
+      .locator('[data-slot="menu-item"]')
+      .filter({ hasText: /^Local storage$/ })
+      .click()
     const logDirectory = await appLogsDirectory()
     const oldLog = join(logDirectory, 'mp118-history.log')
     await mkdir(logDirectory, { recursive: true })
@@ -203,7 +207,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
         .last()
     const openCleanup = async () => {
       await page
-        .locator('[data-ui~="settings.content"] #setting-data-data-clear-cache')
+        .locator('[data-ui~="settings.content"] #setting-data-local-storage-clear-cache')
         .getByRole('button', { name: /^(Clear|Clear Cache)$/ })
         .click()
       await expect(dialog).toBeVisible()

@@ -1,6 +1,6 @@
 import { FolderOpen, SaveIcon } from 'lucide-react'
 import type React from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, RowFlex, Switch, HelpTooltip } from '@cherrystudio/ui'
@@ -20,9 +20,7 @@ import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@rende
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
-import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
-import type { CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
 import { LOG_RETENTION_DAYS } from '@shared/types/logger'
 import type { UserDataRelocationValidationReason } from '@shared/types/userDataRelocation'
 
@@ -30,7 +28,6 @@ import BackupPopup from './BackupPopup'
 import { DataSettingsSelect } from './DataSettingsSelect'
 import { dataSettingsActionsClassName, dataSettingsFirstGroupClassName } from './dataSettingsStyles'
 import RestorePopup from './RestorePopup'
-import { useClearCacheAction } from './useClearCacheAction'
 
 const DATA_SETTINGS_SUBTLE_TEXT_COLOR = 'var(--foreground-tertiary)'
 const logger = loggerService.withContext('BasicDataSettings')
@@ -38,26 +35,14 @@ const logger = loggerService.withContext('BasicDataSettings')
 const BasicDataSettings: React.FC = () => {
   const { t } = useTranslation()
   const [appInfo, setAppInfo] = useState<AppInfo>()
-  const [cacheSize, setCacheSize] = useState<CacheCleanupSizeSnapshot | null>()
   const { theme } = useTheme()
   const [skipBackupFile, setSkipBackupFile] = usePreference('data.backup.general.skip_backup_file')
   const [enableDataCollection, setEnableDataCollection] = usePreference('app.privacy.data_collection.enabled')
   const [logRetentionDays, setLogRetentionDays] = usePreference('app.logs.retention_days')
-  const refreshCacheSize = useCallback(async () => {
-    try {
-      const response = await ipcApi.request('app.cache_cleanup.inspect', { groups: ['normal_cache'] })
-      setCacheSize(response.results[0]?.size ?? null)
-    } catch (error) {
-      logger.warn('Failed to inspect normal cache size', error as Error)
-      setCacheSize(null)
-    }
-  }, [])
-  const { clearingCache, handleClearCache } = useClearCacheAction({ onComplete: () => void refreshCacheSize() })
 
   useEffect(() => {
     void ipcApi.request('app.get_info').then(setAppInfo)
-    void refreshCacheSize()
-  }, [refreshCacheSize])
+  }, [])
 
   const handleSelectAppDataPath = async () => {
     if (!appInfo || !appInfo.appDataPath) {
@@ -335,30 +320,6 @@ const BasicDataSettings: React.FC = () => {
           {t('settings.data.data.maintenance')}
         </SettingTitle>
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow id="setting-data-data-clear-cache" className="scroll-mt-6">
-          <SettingRowTitle>
-            {t('settings.data.clear_cache.title')}
-            {cacheSize !== undefined && (
-              <CacheText>
-                (
-                {cacheSize === null || cacheSize.bytes === null
-                  ? t('settings.data.clear_cache.unavailable')
-                  : cacheSize.completeness === 'partial'
-                    ? t('settings.data.clear_cache.total_partial', {
-                        size: formatFileSize(cacheSize.bytes)
-                      })
-                    : t('settings.data.clear_cache.approximately', {
-                        size: formatFileSize(cacheSize.bytes)
-                      })}
-                )
-              </CacheText>
-            )}
-          </SettingRowTitle>
-          <Button className="ml-auto h-8" onClick={handleClearCache} variant="outline" loading={clearingCache}>
-            {t('common.clear')}
-          </Button>
-        </SettingRow>
-        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-reset" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.data_reset.title')}</SettingRowTitle>
           <Button
@@ -373,13 +334,6 @@ const BasicDataSettings: React.FC = () => {
     </>
   )
 }
-
-const CacheText = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
-  <span
-    className={cn('ml-1.25 inline-block text-left align-middle text-xs leading-4 text-foreground-tertiary', className)}
-    {...props}
-  />
-)
 
 function DirectoryPath({
   path,

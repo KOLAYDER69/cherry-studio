@@ -34,13 +34,6 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['logs', '日志']
   },
   {
-    anchorId: 'data-clear-cache',
-    titleKey: 'settings.data.clear_cache.title',
-    panel: 'data',
-    groupKey: 'settings.data.data.title',
-    aliases: ['cache', '缓存']
-  },
-  {
     anchorId: 'data-reset',
     titleKey: 'settings.data.data_reset.title',
     panel: 'data',
@@ -80,6 +73,13 @@ export const entries: SettingsSearchEntry[] = [
     panel: 'local_storage',
     groupKey: 'settings.data.local_storage.title',
     aliases: ['cloned repos', 'git repos', '克隆仓库']
+  },
+  {
+    anchorId: 'local-storage-clear-cache',
+    titleKey: 'settings.data.clear_cache.title',
+    panel: 'local_storage',
+    groupKey: 'settings.data.local_storage.title',
+    aliases: ['cache', '缓存', 'cleanable cache', '可清理缓存']
   },
   {
     anchorId: 'local-backup-directory',

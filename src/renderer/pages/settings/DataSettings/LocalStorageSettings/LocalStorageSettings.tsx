@@ -885,7 +885,8 @@ export const LocalStorageSettings: React.FC = () => {
 
         {/* Cache & Logs row */}
         <SettingRow
-          className={overviewRowClassName('cache_logs')}
+          id="setting-data-local-storage-clear-cache"
+          className={cn(overviewRowClassName('cache_logs'), 'scroll-mt-6')}
           onMouseEnter={() => setHoveredCategory('cache_logs')}
           onMouseLeave={() => setHoveredCategory(null)}>
           <SettingRowTitle className="gap-2">
