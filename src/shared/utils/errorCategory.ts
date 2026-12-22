@@ -15,6 +15,8 @@ export const ERROR_CATEGORIES = [
   'context_length',
   'prefill_memory',
   'payload',
+  /** Local process-launch limit (argv/env/cwd/path), not an HTTP body limit. */
+  'launch_size',
   'network',
   'proxy',
   'stream',
