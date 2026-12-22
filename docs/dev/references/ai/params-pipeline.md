@@ -288,8 +288,9 @@ fallback without being forced into `AgentOptions`. For an
 `anthropic-messages` request, `buildAgentOptions` reads the effective thinking
 mode after per-call provider-option overrides. Cherry-owned requests using a
 known Anthropic Messages HTTP serializer pass the resolved raw limit to the SDK
-unchanged. A request-local fetch wrapper then
-enforces the total cap and `max_tokens > budget_tokens` on the serialized body.
+unchanged. When provider options or raw body parameters enable thinking, or raw
+`max_tokens` can override a resolved cap, a request-local fetch wrapper enforces
+the cap and `max_tokens > budget_tokens` on the serialized body.
 It drops the enabled thinking block when `max_tokens <= 1024`, because the cap
 cannot hold the 1024-token minimum budget. Bedrock uses the Converse body and
 retains the explicit-budget deduction, as do transports without a known

@@ -1538,18 +1538,11 @@ describe('Anthropic thinking final request body', () => {
     canonical?: { type: string; budgetTokens?: number }
     dynamic?: { type: string; budgetTokens?: number }
     rawMax?: number
-    source?: 'custom' | 'assistant' | 'call'
+    source?: 'custom' | 'assistant' | 'call' | 'none'
     defaultReasoning?: boolean
   }
 
-  async function capture(scenario: Scenario, contextOwner?: 'caller') {
-    let rawBody: string | undefined
-    let body: Record<string, unknown> | undefined
-    const innerFetch: typeof globalThis.fetch = async (_input, init) => {
-      rawBody = String(init?.body)
-      body = JSON.parse(rawBody)
-      throw new Error('thinking request captured')
-    }
+  async function buildRequest(scenario: Scenario, innerFetch: typeof globalThis.fetch, contextOwner?: 'caller') {
     const sdkProviderId = scenario.dynamic ? 'newapi' : 'anthropic'
     resolveProviderAiSdkConfigMock.mockImplementation(async () => ({
       config: { providerId: sdkProviderId, providerSettings: { fetch: innerFetch } },
@@ -1578,6 +1571,7 @@ describe('Anthropic thinking final request body', () => {
         callOverrides: {
           ...(scenario.source !== 'custom' && scenario.source !== 'assistant' && { maxOutputTokens: scenario.max }),
           ...(!scenario.defaultReasoning &&
+            scenario.source !== 'none' &&
             scenario.source !== 'custom' && {
               providerOptions: {
                 anthropic: { thinking },
@@ -1625,6 +1619,80 @@ describe('Anthropic thinking final request body', () => {
       maxOutputTokens: result.options.maxOutputTokens,
       providerOptions: result.options.providerOptions
     } satisfies LanguageModelV3CallOptions
+    return { result, sdkModel, call, modelId }
+  }
+
+  it.each([
+    [400, 'max_tokens must be at most 32000'],
+    [400, 'max_tokens is too large'],
+    [402, 'You requested up to 64000 tokens, but can only afford 32000.']
+  ] as const)('recovers a clipped Sonnet allowance after HTTP %i %s', async (status, message) => {
+    const bodies: unknown[] = []
+    const modelId = 'claude-sonnet-4-5'
+    const { sdkModel, call } = await buildRequest({ modelId, max: 64000, budget: 4000 }, async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      if (bodies.length === 1) {
+        return Response.json({ type: 'error', error: { type: 'invalid_request_error', message } }, { status })
+      }
+      return Response.json({
+        id: 'msg_test',
+        type: 'message',
+        role: 'assistant',
+        model: modelId,
+        content: [{ type: 'text', text: 'ok' }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 }
+      })
+    })
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: { enabled: false, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] },
+      requestRepairRetries: 3
+    })!
+    const result = await Promise.resolve(wrap(sdkModel).doGenerate(call)).catch((error: unknown) => error)
+    const thinking = { type: 'enabled', budget_tokens: 4000 }
+    expect.soft(bodies).toMatchObject([
+      { max_tokens: 64000, thinking },
+      { max_tokens: 32000, thinking }
+    ])
+    expect(result).toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+  })
+
+  it('caps a raw max_tokens override even for adaptive thinking', async () => {
+    let body: unknown
+    const { result } = await buildRequest(
+      { max: 4096, canonical: { type: 'adaptive' }, rawMax: 8192 },
+      async (_input, init) => {
+        body = JSON.parse(String(init?.body))
+        return new Response()
+      }
+    )
+    // Raw parameters only fill fields omitted by the serializer.
+    await result.sdkConfig.providerSettings.fetch!('https://thinking.test/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ thinking: { type: 'adaptive' } })
+    })
+    expect(body).toMatchObject({ max_tokens: 4096, thinking: { type: 'adaptive' } })
+  })
+
+  it.each(['adaptive', 'disabled', undefined])('keeps the original fetch for thinking mode %s', async (type) => {
+    const { result, innerFetch, body } = await capture(
+      type ? { max: 4096, canonical: { type } } : { max: 4096, source: 'none' }
+    )
+    expect(body.thinking).toEqual(type ? { type } : undefined)
+    expect(result.sdkConfig.providerSettings.fetch).toBe(innerFetch)
+  })
+
+  async function capture(scenario: Scenario, contextOwner?: 'caller') {
+    let rawBody: string | undefined
+    let body: Record<string, unknown> | undefined
+    const innerFetch: typeof globalThis.fetch = async (_input, init) => {
+      rawBody = String(init?.body)
+      body = JSON.parse(rawBody)
+      throw new Error('thinking request captured')
+    }
+    const { result, sdkModel, call, modelId } = await buildRequest(scenario, innerFetch, contextOwner)
     await expect(sdkModel.doStream(call)).rejects.toThrow('thinking request captured')
     expect(body).toBeDefined()
     if (contextOwner !== 'caller' && typeof body?.max_tokens === 'number') {

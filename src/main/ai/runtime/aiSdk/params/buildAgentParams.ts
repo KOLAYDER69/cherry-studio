@@ -934,7 +934,13 @@ function buildAgentOptions(
   const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
   const customBodyParams = chatCompletions ? omit(sanitized.bodyParams, ['stream_options']) : sanitized.bodyParams
-  if (normalizeThinking && serializesAnthropicMessagesHttpBody) {
+  if (
+    normalizeThinking &&
+    serializesAnthropicMessagesHttpBody &&
+    (Object.values(effectiveProviderOptions).some((options) => isThinkingEnabled(options?.thinking)) ||
+      isThinkingEnabled(customBodyParams.thinking) ||
+      (cap !== undefined && customBodyParams.max_tokens !== undefined))
+  ) {
     sdkConfig.providerSettings.fetch = createThinkingBodyFetch(
       sdkConfig.providerSettings.fetch ?? globalThis.fetch,
       cap
@@ -989,6 +995,10 @@ function buildAgentOptions(
             getUsagePlugins: getRepairUsagePlugins
           })
   }
+}
+
+function isThinkingEnabled(thinking: unknown): boolean {
+  return isPlainObject(thinking) && thinking.type === 'enabled'
 }
 
 function resolveEffectiveThinkingBudget(

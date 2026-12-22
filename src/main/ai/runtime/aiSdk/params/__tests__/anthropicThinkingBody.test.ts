@@ -7,6 +7,19 @@ import { normalizeAnthropicThinkingOptions } from '../../../../utils/modelParame
 import { createThinkingBodyFetch } from '../anthropicThinkingBody'
 
 describe('createThinkingBodyFetch', () => {
+  it.each([{ type: 'adaptive' }, { type: 'enabled', budget_tokens: 1024 }])(
+    'forwards the original init when the serialized pair needs no change %j',
+    async (thinking) => {
+      const init = { method: 'POST', body: JSON.stringify({ max_tokens: 4096, thinking }, null, 2) }
+      let forwarded: RequestInit | undefined
+      await createThinkingBodyFetch(async (_input, request) => {
+        forwarded = request
+        return new Response()
+      }, 4096)('https://thinking.test', init)
+      expect(forwarded).toBe(init)
+    }
+  )
+
   it.each([
     { modelId: 'claude-sonnet-5-5', cap: 1025, expectedMax: 1025 },
     { modelId: 'claude-sonnet-5-5', cap: 4096, expectedMax: 4096 },
