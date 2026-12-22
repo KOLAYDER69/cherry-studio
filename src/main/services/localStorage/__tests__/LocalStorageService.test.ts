@@ -191,7 +191,9 @@ describe('LocalStorageService', () => {
     await writeSizedFile(path.join(insideWorktree, 'file.txt'), 150)
     await writeSizedFile(path.join(customWorktree, 'file.txt'), 250)
     await writeSizedFile(path.join(appDataDir, 'db.sqlite'), 500)
-    await writeSizedFile(path.join(appUserData, 'Runtime', 'model.bin'), 600)
+    await writeSizedFile(path.join(appUserData, 'Runtime', 'models', 'model.bin'), 600)
+    await writeSizedFile(path.join(appUserData, 'Runtime', 'trace', 'run.log'), 120)
+    await writeSizedFile(path.join(appUserData, 'Toolchain', 'mise', 'bin'), 280)
 
     listAllActiveWithDetailsMock.mockReturnValue([
       {
@@ -215,7 +217,8 @@ describe('LocalStorageService', () => {
     const byKey = Object.fromEntries(overview.categories.map((c) => [c.key, c.bytes]))
     expect(byKey.worktrees).toBe(400) // 150 + 250, no double counting
     expect(byKey.app_data).toBe(500)
-    expect(byKey.models_dependencies).toBe(600)
+    expect(byKey.local_models).toBe(600)
+    expect(byKey.dependencies).toBe(400)
     expect(byKey.cache_logs).toBe(175)
     expect(overview.clonedRepos).toHaveLength(3)
 

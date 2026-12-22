@@ -167,7 +167,8 @@ const mockOverview = {
     { key: 'worktrees', bytes: 2048, completeness: 'complete' },
     { key: 'repos', bytes: 4096, completeness: 'complete' },
     { key: 'app_data', bytes: 1024, completeness: 'complete' },
-    { key: 'models_dependencies', bytes: 512, completeness: 'complete' },
+    { key: 'local_models', bytes: 384, completeness: 'complete' },
+    { key: 'dependencies', bytes: 128, completeness: 'complete' },
     { key: 'cache_logs', bytes: 256, completeness: 'complete' }
   ],
   totalBytes: 7936,
@@ -346,6 +347,8 @@ describe('LocalStorageSettings', () => {
     expect(screen.queryByText('settings.data.local_storage.overview.cache_logs')).not.toBeInTheDocument()
     const overview = document.getElementById('setting-data-local-storage-overview')!
     expect(overview.querySelector('#setting-data-local-storage-clear-cache')).not.toBeNull()
+    expect(overview.querySelector('[title^="settings.dependencies.localModels.title:"]')).not.toBeNull()
+    expect(overview.querySelector('[title^="settings.dependencies.title:"]')).not.toBeNull()
     expect(overview.querySelector('[title^="settings.data.clear_cache.options.normal_cache.title:"]')).not.toBeNull()
     expect(overview.querySelector('[title^="settings.data.clear_cache.options.logs.title:"]')).not.toBeNull()
   })

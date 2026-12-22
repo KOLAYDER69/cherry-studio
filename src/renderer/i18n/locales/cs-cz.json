@@ -5421,7 +5421,6 @@
   "settings.data.local_storage.modal.risks_heading": "Zjištěna neuložená práce; automatické čištění přeskočeno",
   "settings.data.local_storage.overview.app_data": "Data a soubory aplikace",
   "settings.data.local_storage.overview.cache_logs": "Vyčistitelná mezipaměť a logy",
-  "settings.data.local_storage.overview.models_dependencies": "Místní modely a závislosti",
   "settings.data.local_storage.overview.refresh_aria": "Obnovit přehled úložiště",
   "settings.data.local_storage.overview.repo_count": "{{count}} repozitářů",
   "settings.data.local_storage.overview.repos": "Klonované repozitáře",

@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "偵測到未儲存的工作，自動回收已略過",
   "settings.data.local_storage.overview.app_data": "應用程式資料與附件",
   "settings.data.local_storage.overview.cache_logs": "可清理快取與日誌",
-  "settings.data.local_storage.overview.models_dependencies": "本機模型與執行相依性",
   "settings.data.local_storage.overview.refresh_aria": "重新整理儲存概覽",
   "settings.data.local_storage.overview.repo_count": "{{count}} 個儲存庫",
   "settings.data.local_storage.overview.repos": "複製儲存庫",

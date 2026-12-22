@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "Travail non enregistré détecté ; nettoyage automatique ignoré",
   "settings.data.local_storage.overview.app_data": "Données et fichiers",
   "settings.data.local_storage.overview.cache_logs": "Cache et journaux nettoyables",
-  "settings.data.local_storage.overview.models_dependencies": "Modèles locaux et dépendances",
   "settings.data.local_storage.overview.refresh_aria": "Actualiser l’aperçu",
   "settings.data.local_storage.overview.repo_count": "{{count}} dépôts",
   "settings.data.local_storage.overview.repos": "Dépôts clonés",

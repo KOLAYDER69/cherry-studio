@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "Phát hiện công việc chưa lưu; đã bỏ qua dọn tự động",
   "settings.data.local_storage.overview.app_data": "Dữ liệu & tệp ứng dụng",
   "settings.data.local_storage.overview.cache_logs": "Bộ nhớ đệm & nhật ký",
-  "settings.data.local_storage.overview.models_dependencies": "Mô hình cục bộ & phụ thuộc",
   "settings.data.local_storage.overview.refresh_aria": "Làm mới tổng quan",
   "settings.data.local_storage.overview.repo_count": "{{count}} kho lưu trữ",
   "settings.data.local_storage.overview.repos": "Kho đã sao chép",

@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "检测到未保存的工作，自动回收已跳过",
   "settings.data.local_storage.overview.app_data": "应用数据与附件",
   "settings.data.local_storage.overview.cache_logs": "可清理缓存与日志",
-  "settings.data.local_storage.overview.models_dependencies": "本地模型与运行依赖",
   "settings.data.local_storage.overview.refresh_aria": "刷新存储概览",
   "settings.data.local_storage.overview.repo_count": "{{count}} 个仓库",
   "settings.data.local_storage.overview.repos": "克隆仓库",

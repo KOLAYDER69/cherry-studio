@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "Trabalho não guardado detetado; limpeza automática ignorada",
   "settings.data.local_storage.overview.app_data": "Dados e ficheiros",
   "settings.data.local_storage.overview.cache_logs": "Cache e registos limpáveis",
-  "settings.data.local_storage.overview.models_dependencies": "Modelos locais e dependências",
   "settings.data.local_storage.overview.refresh_aria": "Atualizar visão geral",
   "settings.data.local_storage.overview.repo_count": "{{count}} repositórios",
   "settings.data.local_storage.overview.repos": "Repos clonados",

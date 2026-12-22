@@ -6,7 +6,8 @@ export const LOCAL_STORAGE_CATEGORY_KEYS = [
   'worktrees',
   'repos',
   'app_data',
-  'models_dependencies',
+  'local_models',
+  'dependencies',
   'cache_logs'
 ] as const
 

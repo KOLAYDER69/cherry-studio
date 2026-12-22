@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "Εντοπίστηκε μη αποθηκευμένη εργασία· η αυτόματη εκκαθάριση παραλείφθηκε",
   "settings.data.local_storage.overview.app_data": "Δεδομένα και αρχεία εφαρμογής",
   "settings.data.local_storage.overview.cache_logs": "Εκκαθαρίσιμη cache και αρχεία καταγραφής",
-  "settings.data.local_storage.overview.models_dependencies": "Τοπικά μοντέλα και εξαρτήσεις",
   "settings.data.local_storage.overview.refresh_aria": "Ανανέωση επισκόπησης",
   "settings.data.local_storage.overview.repo_count": "{{count}} αποθετήρια",
   "settings.data.local_storage.overview.repos": "Κλωνοποιημένα repos",

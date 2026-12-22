@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "저장되지 않은 작업이 감지되어 자동 정리를 건너뛰었습니다",
   "settings.data.local_storage.overview.app_data": "앱 데이터 및 파일",
   "settings.data.local_storage.overview.cache_logs": "정리 가능한 캐시 및 로그",
-  "settings.data.local_storage.overview.models_dependencies": "로컬 모델 및 종속성",
   "settings.data.local_storage.overview.refresh_aria": "저장소 개요 새로 고침",
   "settings.data.local_storage.overview.repo_count": "저장소 {{count}}개",
   "settings.data.local_storage.overview.repos": "복제된 저장소",

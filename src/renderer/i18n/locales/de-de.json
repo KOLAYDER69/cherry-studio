@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "Ungespeicherte Arbeit erkannt; automatische Bereinigung übersprungen",
   "settings.data.local_storage.overview.app_data": "App-Daten & Dateien",
   "settings.data.local_storage.overview.cache_logs": "Bereinigbarer Cache & Protokolle",
-  "settings.data.local_storage.overview.models_dependencies": "Lokale Modelle & Abhängigkeiten",
   "settings.data.local_storage.overview.refresh_aria": "Speicherübersicht aktualisieren",
   "settings.data.local_storage.overview.repo_count": "{{count}} Repositories",
   "settings.data.local_storage.overview.repos": "Geklonte Repos",

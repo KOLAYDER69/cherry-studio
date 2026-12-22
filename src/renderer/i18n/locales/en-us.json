@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "Unsaved work detected; automatic cleanup skipped it",
   "settings.data.local_storage.overview.app_data": "App data & files",
   "settings.data.local_storage.overview.cache_logs": "Cleanable cache & logs",
-  "settings.data.local_storage.overview.models_dependencies": "Local models & dependencies",
   "settings.data.local_storage.overview.refresh_aria": "Refresh storage overview",
   "settings.data.local_storage.overview.repo_count": "{{count}} repositories",
   "settings.data.local_storage.overview.repos": "Cloned repos",

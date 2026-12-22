@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "未保存の作業が検出されたため自動回収をスキップしました",
   "settings.data.local_storage.overview.app_data": "アプリデータとファイル",
   "settings.data.local_storage.overview.cache_logs": "削除可能なキャッシュとログ",
-  "settings.data.local_storage.overview.models_dependencies": "ローカルモデルと依存関係",
   "settings.data.local_storage.overview.refresh_aria": "ストレージ概要を更新",
   "settings.data.local_storage.overview.repo_count": "{{count}} 個のリポジトリ",
   "settings.data.local_storage.overview.repos": "クローンリポジトリ",

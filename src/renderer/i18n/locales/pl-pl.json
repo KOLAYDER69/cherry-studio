@@ -5488,7 +5488,6 @@
   "settings.data.local_storage.modal.risks_heading": "Wykryto niezapisaną pracę; pominięto automatyczne czyszczenie",
   "settings.data.local_storage.overview.app_data": "Dane i pliki aplikacji",
   "settings.data.local_storage.overview.cache_logs": "Pamięć podręczna i logi",
-  "settings.data.local_storage.overview.models_dependencies": "Lokalne modele i zależności",
   "settings.data.local_storage.overview.refresh_aria": "Odśwież przegląd pamięci",
   "settings.data.local_storage.overview.repo_count": "{{count}} repozytoriów",
   "settings.data.local_storage.overview.repos": "Sklonowane repo",

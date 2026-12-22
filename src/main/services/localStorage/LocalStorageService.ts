@@ -376,6 +376,25 @@ async function assertRemovableManagedChild(root: string, targetPath: string, lab
   return resolvedTarget
 }
 
+async function listRuntimeNonModelTargets(
+  runtimeDir: string
+): Promise<{ targets: Array<{ item: string; path: string }>; issueCount: number }> {
+  let entries: string[]
+  try {
+    entries = await fs.readdir(runtimeDir)
+  } catch (error) {
+    if (isNodeError(error, 'ENOENT')) return { targets: [], issueCount: 0 }
+    logger.warn('Failed to read Runtime directory', { runtimeDir, error })
+    return { targets: [], issueCount: 1 }
+  }
+  return {
+    targets: entries
+      .filter((name) => name !== 'models')
+      .map((name) => ({ item: `runtime:${name}`, path: path.join(runtimeDir, name) })),
+    issueCount: 0
+  }
+}
+
 export class LocalStorageService {
   private readonly cleanupMutex = new Mutex()
 
@@ -387,6 +406,7 @@ export class LocalStorageService {
     const reposRoot = application.getPath('feature.plugins.user_assets.repos')
     const ovmsDir = application.getPath('feature.ovms')
     const runtimeDir = path.join(appUserData, 'Runtime')
+    const runtimeModelsDir = path.join(runtimeDir, 'models')
     const toolchainDir = path.join(appUserData, 'Toolchain')
 
     const activeEnvs = agentWorkspaceEnvironmentService.listAllActiveWithDetails()
@@ -413,20 +433,30 @@ export class LocalStorageService {
         return { freeBytes: null, totalBytes: null }
       })
 
-    const [disk, worktreesMeasure, reposMeasure, repoDirs, appDataMeasure, modelsMeasure, cacheInspection] =
-      await Promise.all([
-        diskPromise,
-        measurePaths(worktreeTargets),
-        measurePaths([{ item: 'repos_root', path: reposRoot }]),
-        scanClonedRepoDirs(reposRoot),
-        measurePaths([{ item: 'app_data', path: appDataDir }]),
-        measurePaths([
-          { item: 'runtime', path: runtimeDir },
-          { item: 'toolchain', path: toolchainDir },
-          { item: 'ovms', path: ovmsDir }
-        ]),
-        cacheCleanupService.inspect(['normal_cache', 'logs', 'orphaned_data'])
-      ])
+    const runtimeOther = await listRuntimeNonModelTargets(runtimeDir)
+
+    const [
+      disk,
+      worktreesMeasure,
+      reposMeasure,
+      repoDirs,
+      appDataMeasure,
+      localModelsMeasure,
+      dependenciesMeasure,
+      cacheInspection
+    ] = await Promise.all([
+      diskPromise,
+      measurePaths(worktreeTargets),
+      measurePaths([{ item: 'repos_root', path: reposRoot }]),
+      scanClonedRepoDirs(reposRoot),
+      measurePaths([{ item: 'app_data', path: appDataDir }]),
+      measurePaths([
+        { item: 'runtime_models', path: runtimeModelsDir },
+        { item: 'ovms', path: ovmsDir }
+      ]),
+      measurePaths([{ item: 'toolchain', path: toolchainDir }, ...runtimeOther.targets]),
+      cacheCleanupService.inspect(['normal_cache', 'logs', 'orphaned_data'])
+    ])
 
     const workspaceVariants = workspaces.map((ws) => resolvePathVariantsSafe(ws.path))
     const envParentVariants = activeEnvs
@@ -481,7 +511,12 @@ export class LocalStorageService {
       toCategoryUsage('worktrees', worktreesMeasure.bytes, worktreesMeasure.issues.length),
       toCategoryUsage('repos', reposMeasure.bytes, reposMeasure.issues.length),
       toCategoryUsage('app_data', appDataMeasure.bytes, appDataMeasure.issues.length),
-      toCategoryUsage('models_dependencies', modelsMeasure.bytes, modelsMeasure.issues.length),
+      toCategoryUsage('local_models', localModelsMeasure.bytes, localModelsMeasure.issues.length),
+      toCategoryUsage(
+        'dependencies',
+        dependenciesMeasure.bytes,
+        dependenciesMeasure.issues.length + runtimeOther.issueCount
+      ),
       toCategoryUsage('cache_logs', cacheBytes, cacheIssueCount)
     ]
 

@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "Kaydedilmemiş çalışma algılandı; otomatik temizleme atlandı",
   "settings.data.local_storage.overview.app_data": "Uygulama verileri ve dosyalar",
   "settings.data.local_storage.overview.cache_logs": "Temizlenebilir önbellek ve günlükler",
-  "settings.data.local_storage.overview.models_dependencies": "Yerel modeller ve bağımlılıklar",
   "settings.data.local_storage.overview.refresh_aria": "Depolama özetini yenile",
   "settings.data.local_storage.overview.repo_count": "{{count}} depo",
   "settings.data.local_storage.overview.repos": "Klonlanmış depolar",

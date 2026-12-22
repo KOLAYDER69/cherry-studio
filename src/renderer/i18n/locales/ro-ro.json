@@ -5421,7 +5421,6 @@
   "settings.data.local_storage.modal.risks_heading": "Lucru nesalvat detectat; curățarea automată a fost omisă",
   "settings.data.local_storage.overview.app_data": "Date și fișiere aplicație",
   "settings.data.local_storage.overview.cache_logs": "Cache și jurnale curățabile",
-  "settings.data.local_storage.overview.models_dependencies": "Modele locale și dependențe",
   "settings.data.local_storage.overview.refresh_aria": "Reîmprospătează prezentarea",
   "settings.data.local_storage.overview.repo_count": "{{count}} depozite",
   "settings.data.local_storage.overview.repos": "Depozite clonate",

@@ -5416,7 +5416,6 @@
   "settings.data.local_storage.modal.risks_heading": "พบงานที่ยังไม่บันทึก จึงข้ามการล้างอัตโนมัติ",
   "settings.data.local_storage.overview.app_data": "ข้อมูลแอปและไฟล์",
   "settings.data.local_storage.overview.cache_logs": "แคชและบันทึกที่ล้างได้",
-  "settings.data.local_storage.overview.models_dependencies": "โมเดลในเครื่องและส่วนเสริม",
   "settings.data.local_storage.overview.refresh_aria": "รีเฟรชภาพรวมพื้นที่จัดเก็บ",
   "settings.data.local_storage.overview.repo_count": "{{count}} รีโพซิทอรี",
   "settings.data.local_storage.overview.repos": "รีโพที่โคลน",

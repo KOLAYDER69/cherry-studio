@@ -81,17 +81,19 @@ const OVERVIEW_CATEGORY_ORDER: readonly Exclude<LocalStorageCategoryKey, 'cache_
   'worktrees',
   'repos',
   'app_data',
-  'models_dependencies'
+  'local_models',
+  'dependencies'
 ]
 
 const SEGMENT_COLORS: Record<OverviewBarKey, string> = {
   worktrees: 'bg-chart-1',
   repos: 'bg-chart-4',
   app_data: 'bg-chart-3',
-  models_dependencies: 'bg-chart-2',
+  local_models: 'bg-chart-2',
+  dependencies: 'bg-chart-7',
   normal_cache: 'bg-chart-5',
   site_data: 'bg-chart-6',
-  orphaned_data: 'bg-chart-7',
+  orphaned_data: 'bg-muted-foreground/70',
   logs: 'bg-chart-8',
   legacy_v1: 'bg-destructive/75'
 }
@@ -100,7 +102,8 @@ const CATEGORY_LABEL_KEYS: Record<Exclude<LocalStorageCategoryKey, 'cache_logs'>
   worktrees: 'settings.data.local_storage.overview.worktrees',
   repos: 'settings.data.local_storage.overview.repos',
   app_data: 'settings.data.local_storage.overview.app_data',
-  models_dependencies: 'settings.data.local_storage.overview.models_dependencies'
+  local_models: 'settings.dependencies.localModels.title',
+  dependencies: 'settings.dependencies.title'
 }
 
 function shortenHome(fullPath: string, homePath?: string): string {
@@ -1197,17 +1200,17 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
             </SettingRow>
             <SettingDivider className={settingsFlatDividerClassName} />
 
-            {/* Models & Dependencies row */}
+            {/* Local Models row */}
             <SettingRow
-              className={overviewRowClassName('models_dependencies')}
-              onMouseEnter={() => setHoveredSegment('models_dependencies')}
+              className={overviewRowClassName('local_models')}
+              onMouseEnter={() => setHoveredSegment('local_models')}
               onMouseLeave={() => setHoveredSegment(null)}>
               <SettingRowTitle className="gap-2">
-                <span className={cn('size-2 shrink-0 rounded-full', SEGMENT_COLORS.models_dependencies)} />
-                <span>{t('settings.data.local_storage.overview.models_dependencies')}</span>
+                <span className={cn('size-2 shrink-0 rounded-full', SEGMENT_COLORS.local_models)} />
+                <span>{t('settings.dependencies.localModels.title')}</span>
               </SettingRowTitle>
               <div className="ml-auto flex shrink-0 items-center gap-3">
-                {renderCategoryMetric('models_dependencies')}
+                {renderCategoryMetric('local_models')}
                 <div className={overviewActionsClassName}>
                   <Button
                     type="button"
@@ -1217,6 +1220,23 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
                     onClick={() => void navigate({ to: '/settings/local-models' })}>
                     {t('settings.dependencies.localModels.title')}
                   </Button>
+                </div>
+              </div>
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
+            {/* Dependencies / Local Tools row */}
+            <SettingRow
+              className={overviewRowClassName('dependencies')}
+              onMouseEnter={() => setHoveredSegment('dependencies')}
+              onMouseLeave={() => setHoveredSegment(null)}>
+              <SettingRowTitle className="gap-2">
+                <span className={cn('size-2 shrink-0 rounded-full', SEGMENT_COLORS.dependencies)} />
+                <span>{t('settings.dependencies.title')}</span>
+              </SettingRowTitle>
+              <div className="ml-auto flex shrink-0 items-center gap-3">
+                {renderCategoryMetric('dependencies')}
+                <div className={overviewActionsClassName}>
                   <Button
                     type="button"
                     variant="outline"
