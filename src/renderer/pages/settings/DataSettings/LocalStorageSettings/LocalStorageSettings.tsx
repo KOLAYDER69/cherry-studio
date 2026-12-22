@@ -53,6 +53,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
+import type { CacheCleanupGroup } from '@shared/types/cacheCleanup'
 import {
   WORKTREE_AUTO_RELEASE_DAYS,
   type LocalStorageCategoryKey,
@@ -234,6 +235,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
   const [cleaningSafe, setCleaningSafe] = useState(false)
   const [reposExpanded, setReposExpanded] = useState(false)
   const [hoveredCategory, setHoveredCategory] = useState<LocalStorageCategoryKey | null>(null)
+  const [hoveredCacheGroup, setHoveredCacheGroup] = useState<CacheCleanupGroup | null>(null)
   const [filter, setFilter] = useState<EnvironmentFilter>('all')
   const [search, setSearch] = useState('')
   const [releaseTarget, setReleaseTarget] = useState<LocalStorageReleaseTarget | null>(null)
@@ -1194,12 +1196,24 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
                       state.inspection?.size.bytes === 0 &&
                       state.inspection.size.completeness === 'complete')
 
+                  const isCacheRowHovered =
+                    hoveredCacheGroup === group || (hoveredCacheGroup === null && hoveredCategory === 'cache_logs')
+
                   return (
                     <div key={group} data-testid={`local-storage-cache-${group}`}>
                       <SettingRow
-                        className={overviewRowClassName('cache_logs')}
-                        onMouseEnter={() => setHoveredCategory('cache_logs')}
-                        onMouseLeave={() => setHoveredCategory(null)}>
+                        className={cn(
+                          '-mx-2 rounded-md px-2 py-1.5 transition-colors duration-150',
+                          isCacheRowHovered && 'bg-muted/40'
+                        )}
+                        onMouseEnter={() => {
+                          setHoveredCategory('cache_logs')
+                          setHoveredCacheGroup(group)
+                        }}
+                        onMouseLeave={() => {
+                          setHoveredCategory(null)
+                          setHoveredCacheGroup(null)
+                        }}>
                         <div className="flex min-w-0 flex-1 items-center gap-1.5">
                           <SettingRowTitle className="shrink-0 gap-2">
                             <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.cache_logs)} />
