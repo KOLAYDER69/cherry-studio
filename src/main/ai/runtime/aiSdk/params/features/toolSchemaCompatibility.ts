@@ -550,41 +550,54 @@ function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget 
   const SCHEMA_ARRAY_KEYS = ['allOf', 'anyOf', 'oneOf', 'prefixItems'] as const
   const SCHEMA_MAP_KEYS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'] as const
 
-  const hasMalformedScopedRef = (node: unknown, malformedScope = false, seen = new WeakSet<object>()): boolean => {
-    if (typeof node !== 'object' || node === null || seen.has(node)) return false
-    seen.add(node)
-    const record = node as Record<string, unknown>
-    const nextMalformed = malformedScope || (node !== root && hasMalformedSchemaResourceId(record))
-    if (nextMalformed && typeof record.$ref === 'string') return true
+  const hasMalformedScopedRef = (start: unknown): boolean => {
+    const seenClean = new WeakSet<object>()
+    const seenMalformed = new WeakSet<object>()
+    const stack: Array<{ node: unknown; malformedScope: boolean }> = [{ node: start, malformedScope: false }]
 
-    for (const key of SINGLE_SCHEMA_KEYS) {
-      const value = record[key]
-      if (Array.isArray(value)) {
-        if (value.some((item) => hasMalformedScopedRef(item, nextMalformed, seen))) return true
-      } else if (hasMalformedScopedRef(value, nextMalformed, seen)) {
-        return true
+    while (stack.length > 0) {
+      const { node, malformedScope } = stack.pop()!
+      if (typeof node !== 'object' || node === null) continue
+      const record = node as Record<string, unknown>
+      const nextMalformed = malformedScope || (node !== root && hasMalformedSchemaResourceId(record))
+      // Track clean and malformed scope visits separately so a clean visit cannot hide a scoped $ref.
+      const seen = nextMalformed ? seenMalformed : seenClean
+      if (seen.has(node)) continue
+      seen.add(node)
+      if (nextMalformed && typeof record.$ref === 'string') return true
+
+      for (const key of SINGLE_SCHEMA_KEYS) {
+        const value = record[key]
+        if (Array.isArray(value)) {
+          for (const item of value) {
+            stack.push({ node: item, malformedScope: nextMalformed })
+          }
+        } else if (typeof value === 'object' && value !== null) {
+          stack.push({ node: value, malformedScope: nextMalformed })
+        }
       }
-    }
-    for (const key of SCHEMA_ARRAY_KEYS) {
-      const value = record[key]
-      if (Array.isArray(value) && value.some((item) => hasMalformedScopedRef(item, nextMalformed, seen))) return true
-    }
-    for (const key of SCHEMA_MAP_KEYS) {
-      const value = record[key]
-      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-        if (Object.values(value).some((child) => hasMalformedScopedRef(child, nextMalformed, seen))) return true
+      for (const key of SCHEMA_ARRAY_KEYS) {
+        const value = record[key]
+        if (Array.isArray(value)) {
+          for (const item of value) {
+            stack.push({ node: item, malformedScope: nextMalformed })
+          }
+        }
       }
-    }
-    const dependencies = record.dependencies
-    if (typeof dependencies === 'object' && dependencies !== null && !Array.isArray(dependencies)) {
-      for (const value of Object.values(dependencies)) {
-        if (
-          typeof value === 'object' &&
-          value !== null &&
-          !Array.isArray(value) &&
-          hasMalformedScopedRef(value, nextMalformed, seen)
-        ) {
-          return true
+      for (const key of SCHEMA_MAP_KEYS) {
+        const value = record[key]
+        if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+          for (const child of Object.values(value)) {
+            stack.push({ node: child, malformedScope: nextMalformed })
+          }
+        }
+      }
+      const dependencies = record.dependencies
+      if (typeof dependencies === 'object' && dependencies !== null && !Array.isArray(dependencies)) {
+        for (const value of Object.values(dependencies)) {
+          if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+            stack.push({ node: value, malformedScope: nextMalformed })
+          }
         }
       }
     }

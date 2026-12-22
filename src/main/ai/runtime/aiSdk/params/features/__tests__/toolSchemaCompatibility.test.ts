@@ -2358,6 +2358,90 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(notification?.message).toContain('broken_recursive')
     })
 
+    it('still omits a recursive Gemini tool when a shared subschema is visited under both clean and malformed scopes', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const sharedRef: JSONSchema7 = { $ref: '#/$defs/Node' }
+      const schema = {
+        type: 'object',
+        properties: {
+          recursive: { $ref: '#/$defs/Node' },
+          cleanBranch: { patternProperties: { '^a-': sharedRef } },
+          malformedBranch: {
+            $id: 'http://[::1',
+            type: 'object',
+            patternProperties: { '^b-': sharedRef }
+          }
+        },
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      } as JSONSchema7
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          broken_shared_scope: tool({ inputSchema: jsonSchema(schema) }),
+          working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { value: string } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+      const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(notification?.message).toContain('broken_shared_scope')
+    })
+
+    it('handles deep unevaluatedProperties chains on recursive Gemini tools without overflowing the stack', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const makeDeepChain = (tail: Record<string, unknown>) => {
+        let current: Record<string, unknown> = tail
+        for (let i = 0; i < 15_000; i++) {
+          current = { type: 'object', unevaluatedProperties: current }
+        }
+        return current
+      }
+      const validDeepSchema = {
+        type: 'object',
+        properties: { recursive: { $ref: '#/$defs/Node' } },
+        unevaluatedProperties: makeDeepChain({ type: 'string' }),
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      } as JSONSchema7
+      const brokenDeepSchema = {
+        type: 'object',
+        properties: { recursive: { $ref: '#/$defs/Node' } },
+        unevaluatedProperties: makeDeepChain({ $id: 'http://[::1', $ref: '#/$defs/Node' }),
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      } as JSONSchema7
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          valid_deep: tool({ inputSchema: jsonSchema(validDeepSchema) }),
+          broken_deep: tool({ inputSchema: jsonSchema(brokenDeepSchema) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      // Neither 15k-deep chain may throw a stack overflow in the iterative scan before the depth budget omits both.
+      expect(requests[0].tools).toBeUndefined()
+      const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(notification?.message).toContain('valid_deep')
+      expect(notification?.message).toContain('broken_deep')
+    })
+
     it('omits a tool whose recursive property precedes a malformed nested resource id with a local reference', async () => {
       const { model, requests } = await captureGoogleTools()
       mockNotificationService.publish.mockClear()
