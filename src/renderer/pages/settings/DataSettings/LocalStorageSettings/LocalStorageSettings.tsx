@@ -1200,12 +1200,12 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
                         className={overviewRowClassName('cache_logs')}
                         onMouseEnter={() => setHoveredCategory('cache_logs')}
                         onMouseLeave={() => setHoveredCategory(null)}>
-                        <div className="min-w-0 flex-1 space-y-0.5 pr-4">
-                          <SettingRowTitle className="gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <SettingRowTitle className="shrink-0 gap-2">
                             <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.cache_logs)} />
                             <span>{t(titleKey)}</span>
                           </SettingRowTitle>
-                          <p className="text-xs leading-5 text-muted-foreground">{t(descriptionKey)}</p>
+                          <HelpTooltip content={t(descriptionKey)} />
                         </div>
                         <div className="ml-auto flex shrink-0 items-center gap-3">
                           <div className="flex shrink-0 items-baseline justify-end gap-1.5">
