@@ -187,15 +187,15 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
       await cache.put('https://cherry-regression.invalid/mp118-cache', new Response('cache precondition '.repeat(8192)))
       localStorage.setItem('persist:cherry-studio', JSON.stringify({ mp118: 'legacy fixture' }))
     })
+    const logDirectory = await appLogsDirectory()
+    const oldLog = join(logDirectory, 'mp118-history.log')
+    await mkdir(logDirectory, { recursive: true })
+    await writeFile(oldLog, 'MP118 previous session log\n'.repeat(2048))
     await openSettingsSection(page, 'Data')
     await page
       .locator('[data-slot="menu-item"]')
       .filter({ hasText: /^Local storage$/ })
       .click()
-    const logDirectory = await appLogsDirectory()
-    const oldLog = join(logDirectory, 'mp118-history.log')
-    await mkdir(logDirectory, { recursive: true })
-    await writeFile(oldLog, 'MP118 previous session log\n'.repeat(2048))
     const clearCacheSection = page.locator('[data-ui~="settings.content"] #setting-data-local-storage-clear-cache')
     const option = (name: string) =>
       clearCacheSection.locator('[data-testid^="local-storage-cache-"]').filter({
@@ -250,10 +250,12 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
       await expect(size('Old logs')).toHaveText('0 B')
       await attachScreenshot('MP-118 cleared cache and historical logs')
       await clearButton('Leftover data from v1').click()
-      const warning = page.getByRole('dialog', { name: 'Select leftover v1 data?', exact: true })
+      const warning = page.getByRole('dialog', { name: 'Delete leftover v1 data?', exact: true })
       await expect(warning).toBeVisible()
       await expect(warning).toContainText('v1 data will be permanently deleted')
-      await expect(warning).toContainText('Without a backup, this data cannot be recovered.')
+      await expect(warning).toContainText(
+        'This immediately and permanently deletes all leftover v1 files and browser data. Without a backup, this data cannot be recovered.'
+      )
       await attachScreenshot('MP-118 irreversible v1 cleanup warning')
       await warning.getByRole('button', { name: 'Cancel', exact: true }).click()
       await expect(option('Leftover data from v1')).toBeVisible()

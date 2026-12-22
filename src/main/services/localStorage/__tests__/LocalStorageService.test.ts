@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as AgentWorkspaceEnvironmentServiceModule from '@data/services/AgentWorkspaceEnvironmentService'
 import type * as CacheCleanupModule from '@main/services/cacheCleanup'
+import { localStorageErrorCodes } from '@shared/ipc/errors/localStorage'
 
 const {
   getPathMock,
   appGetMock,
   refreshHealthMock,
-  cacheInspectMock,
+  cacheInspectWithOverlapMock,
   listAllActiveWithDetailsMock,
   listActivePathsMock,
   listUnreferencedMock,
@@ -20,12 +21,14 @@ const {
   listStorageClaimsMock,
   inspectReleaseMock,
   releaseMock,
-  getKvMock
+  getKvMock,
+  reserveEnvironmentPathMock,
+  hasOverlappingReservationMock
 } = vi.hoisted(() => ({
   getPathMock: vi.fn(),
   appGetMock: vi.fn(),
   refreshHealthMock: vi.fn(),
-  cacheInspectMock: vi.fn(),
+  cacheInspectWithOverlapMock: vi.fn(),
   listAllActiveWithDetailsMock: vi.fn(),
   listActivePathsMock: vi.fn(),
   listUnreferencedMock: vi.fn(),
@@ -34,7 +37,9 @@ const {
   listStorageClaimsMock: vi.fn(),
   inspectReleaseMock: vi.fn(),
   releaseMock: vi.fn(),
-  getKvMock: vi.fn()
+  getKvMock: vi.fn(),
+  reserveEnvironmentPathMock: vi.fn(),
+  hasOverlappingReservationMock: vi.fn()
 }))
 
 vi.mock('@application', () => ({
@@ -49,7 +54,7 @@ vi.mock('@main/services/cacheCleanup', async (importOriginal) => {
   return {
     ...actual,
     cacheCleanupService: {
-      inspect: cacheInspectMock
+      inspectWithOverlap: cacheInspectWithOverlapMock
     }
   }
 })
@@ -127,6 +132,20 @@ describe('LocalStorageService', () => {
           return appUserData
         case 'app.userdata.data':
           return appDataDir
+        case 'app.userdata.runtime':
+          return path.join(appUserData, 'Runtime')
+        case 'app.userdata.runtime.models':
+          return path.join(appUserData, 'Runtime', 'models')
+        case 'app.userdata.toolchain':
+          return path.join(appUserData, 'Toolchain')
+        case 'feature.trace':
+          return path.join(appUserData, 'Runtime', 'trace')
+        case 'feature.binary.data.cache':
+          return path.join(appUserData, 'Toolchain', 'mise', 'cache')
+        case 'feature.binary.data.npm_cache':
+          return path.join(appUserData, 'Toolchain', 'mise', 'home', '.npm', '_cacache')
+        case 'feature.binary.data.aube_metadata_cache':
+          return path.join(appUserData, 'Toolchain', 'mise', 'xdg', 'cache', 'aube', 'packuments-full-v1')
         case 'sys.home':
           return rootDir
         case 'feature.plugins.user_assets.worktrees':
@@ -135,21 +154,32 @@ describe('LocalStorageService', () => {
           return reposRoot
         case 'feature.ovms':
           return ovmsDir
+        case 'feature.ovms.models':
+          return path.join(ovmsDir, 'ovms', 'models')
         default:
           return path.join(rootDir, key)
       }
     })
     appGetMock.mockImplementation((name: string) => {
       if (name === 'StorageMonitorService') return { refreshHealth: refreshHealthMock }
+      if (name === 'AgentWorkspaceStorageService') {
+        return {
+          reserveEnvironmentPath: reserveEnvironmentPathMock,
+          hasOverlappingReservation: hasOverlappingReservationMock
+        }
+      }
       throw new Error(`Unexpected service ${name}`)
     })
+    reserveEnvironmentPathMock.mockImplementation(() => vi.fn())
+    hasOverlappingReservationMock.mockReturnValue(false)
     refreshHealthMock.mockResolvedValue({ level: 'ok', freeBytes: 5000, totalBytes: 10000, checkedAt: Date.now() })
-    cacheInspectMock.mockResolvedValue({
+    cacheInspectWithOverlapMock.mockResolvedValue({
       results: [
         { group: 'normal_cache', size: { bytes: 100, accuracy: 'estimated', completeness: 'complete' } },
         { group: 'logs', size: { bytes: 50, accuracy: 'exact', completeness: 'complete' } },
         { group: 'orphaned_data', size: { bytes: 25, accuracy: 'exact', completeness: 'complete' } }
-      ]
+      ],
+      appDataOverlapBytes: 0
     })
     listAllActiveWithDetailsMock.mockReturnValue([])
     listActivePathsMock.mockReturnValue([])
@@ -174,13 +204,15 @@ describe('LocalStorageService', () => {
     await fs.rm(rootDir, { recursive: true, force: true })
   })
 
-  it('computes non-overlapping overview sizes and marks bound or locked cloned repos as in use', async () => {
+  it('computes non-overlapping overview sizes with production layouts and marks bound or locked cloned repos as in use', async () => {
     const boundRepo = path.join(reposRoot, 'github.com', 'org', 'bound-repo')
     const unusedRepo = path.join(reposRoot, 'github.com', 'org', 'unused-repo')
     const lockedRepo = path.join(reposRoot, 'github.com', 'org', 'locked-repo')
+    const deepRepo = path.join(reposRoot, 'gitlab.example', 'group', 'subgroup', 'team', 'deep-repo')
     await writeSizedFile(path.join(boundRepo, '.git', 'HEAD'), 200)
     await writeSizedFile(path.join(unusedRepo, '.git', 'HEAD'), 300)
     await writeSizedFile(path.join(lockedRepo, '.git', 'HEAD'), 400)
+    await writeSizedFile(path.join(deepRepo, '.git', 'HEAD'), 50)
     await fs.writeFile(
       path.join(path.dirname(lockedRepo), `.${path.basename(lockedRepo)}.cherry-clone.lock`),
       JSON.stringify({ pid: process.pid })
@@ -191,9 +223,23 @@ describe('LocalStorageService', () => {
     await writeSizedFile(path.join(insideWorktree, 'file.txt'), 150)
     await writeSizedFile(path.join(customWorktree, 'file.txt'), 250)
     await writeSizedFile(path.join(appDataDir, 'db.sqlite'), 500)
+    await writeSizedFile(path.join(appDataDir, 'Files', 'orphan.bin'), 25)
     await writeSizedFile(path.join(appUserData, 'Runtime', 'models', 'model.bin'), 600)
     await writeSizedFile(path.join(appUserData, 'Runtime', 'trace', 'run.log'), 120)
+    await writeSizedFile(path.join(appUserData, 'Runtime', 'misc', 'helper.bin'), 70)
     await writeSizedFile(path.join(appUserData, 'Toolchain', 'mise', 'bin'), 280)
+    await writeSizedFile(path.join(appUserData, 'Toolchain', 'mise', 'cache', 'archive.tar'), 300)
+    await writeSizedFile(path.join(ovmsDir, 'ovms', 'ovms.exe'), 90)
+    await writeSizedFile(path.join(ovmsDir, 'ovms', 'models', 'm1', 'model.xml'), 110)
+
+    cacheInspectWithOverlapMock.mockResolvedValue({
+      results: [
+        { group: 'normal_cache', size: { bytes: 420, accuracy: 'estimated', completeness: 'complete' } },
+        { group: 'logs', size: { bytes: 50, accuracy: 'exact', completeness: 'complete' } },
+        { group: 'orphaned_data', size: { bytes: 25, accuracy: 'exact', completeness: 'complete' } }
+      ],
+      appDataOverlapBytes: 25
+    })
 
     listAllActiveWithDetailsMock.mockReturnValue([
       {
@@ -201,6 +247,8 @@ describe('LocalStorageService', () => {
         name: 'inside',
         path: insideWorktree,
         workspacePath: boundRepo,
+        repoRoot: null,
+        commonDir: null,
         boundSessions: []
       },
       {
@@ -208,6 +256,8 @@ describe('LocalStorageService', () => {
         name: 'custom',
         path: customWorktree,
         workspacePath: null,
+        repoRoot: null,
+        commonDir: null,
         boundSessions: []
       }
     ])
@@ -216,17 +266,18 @@ describe('LocalStorageService', () => {
     const overview = await service.inspectOverview()
     const byKey = Object.fromEntries(overview.categories.map((c) => [c.key, c.bytes]))
     expect(byKey.worktrees).toBe(400) // 150 + 250, no double counting
-    expect(byKey.app_data).toBe(500)
-    expect(byKey.local_models).toBe(600)
-    expect(byKey.dependencies).toBe(400)
-    expect(byKey.cache_logs).toBe(175)
-    expect(overview.clonedRepos).toHaveLength(3)
+    expect(byKey.app_data).toBe(500) // 525 raw - 25 orphaned_data overlap
+    expect(byKey.local_models).toBe(710) // 600 Runtime/models + 110 ovms/ovms/models
+    expect(byKey.dependencies).toBe(440) // 280 mise/bin + 70 Runtime/misc + 90 ovms.exe (excludes trace & mise/cache)
+    expect(byKey.cache_logs).toBe(495) // 420 + 50 + 25
+    expect(overview.clonedRepos).toHaveLength(4)
 
     const repoByName = Object.fromEntries(overview.clonedRepos.map((r) => [r.name, r]))
     expect(repoByName['bound-repo'].inUse).toBe(true)
     expect(repoByName['unused-repo'].inUse).toBe(false)
     expect(repoByName['locked-repo'].hasActiveCloneLock).toBe(true)
     expect(repoByName['locked-repo'].inUse).toBe(true)
+    expect(repoByName['deep-repo'].displayPath).toBe('gitlab.example/group/subgroup/team/deep-repo')
   })
 
   it('classifies environment statuses and detects bucket-nested orphan dirs without flagging active buckets', async () => {
@@ -336,57 +387,131 @@ describe('LocalStorageService', () => {
     const symlinkTarget = path.join(worktreesRoot, 'link-escape')
     await fs.symlink(outsideTarget, symlinkTarget)
 
-    await expect(service.removeOrphanDirectory(worktreesRoot)).rejects.toThrow()
-    await expect(service.removeOrphanDirectory(outsideTarget)).rejects.toThrow()
-    await expect(service.removeOrphanDirectory(symlinkTarget)).rejects.toThrow()
+    await expect(service.removeOrphanDirectory(worktreesRoot)).rejects.toMatchObject({
+      code: localStorageErrorCodes.UNSAFE_TARGET
+    })
+    await expect(service.removeOrphanDirectory(outsideTarget)).rejects.toMatchObject({
+      code: localStorageErrorCodes.UNSAFE_TARGET
+    })
+    await expect(service.removeOrphanDirectory(symlinkTarget)).rejects.toMatchObject({
+      code: localStorageErrorCodes.UNSAFE_TARGET
+    })
+    await expect(service.removeOrphanDirectory(path.join(worktreesRoot, 'does-not-exist'))).rejects.toMatchObject({
+      code: localStorageErrorCodes.TARGET_NOT_FOUND
+    })
+
+    // In-flight provisioning reservation blocks both discovery and removal.
+    hasOverlappingReservationMock.mockImplementation((target: string) => target === orphan)
+    const snapshotWithReservation = await service.listEnvironments()
+    expect(snapshotWithReservation.orphanDirectories.map((d) => d.path)).not.toContain(orphan)
+    hasOverlappingReservationMock.mockReturnValue(false)
+
+    reserveEnvironmentPathMock.mockImplementationOnce(() => {
+      throw new Error('Workspace storage is in use')
+    })
+    await expect(service.removeOrphanDirectory(orphan)).rejects.toMatchObject({
+      code: localStorageErrorCodes.TARGET_IN_USE
+    })
 
     listActivePathsMock.mockReturnValue([orphan])
-    await expect(service.removeOrphanDirectory(orphan)).rejects.toThrow()
+    await expect(service.removeOrphanDirectory(orphan)).rejects.toMatchObject({
+      code: localStorageErrorCodes.TARGET_IN_USE
+    })
 
     listActivePathsMock.mockReturnValue([])
+    const releaseReservation = vi.fn()
+    reserveEnvironmentPathMock.mockReturnValueOnce(releaseReservation)
     await service.removeOrphanDirectory(orphan)
+    expect(releaseReservation).toHaveBeenCalledOnce()
     await expect(fs.access(orphan)).rejects.toThrow()
     await expect(fs.access(bucket)).rejects.toThrow()
     await expect(fs.access(outsideTarget)).resolves.toBeUndefined()
   })
 
-  it('removes unused cloned repo and prunes empty parents, while blocking in-use, locked, and non-git directories', async () => {
+  it('removes unused cloned repo and prunes empty parents, while blocking in-use, locked, detached-worktree, and non-git directories', async () => {
     const ownerDir = path.join(reposRoot, 'github.com', 'org')
     const repoDir = path.join(ownerDir, 'unused-repo')
     await writeSizedFile(path.join(repoDir, '.git', 'HEAD'), 20)
 
-    await expect(service.removeClonedRepo(ownerDir)).rejects.toThrow()
+    await expect(service.removeClonedRepo(ownerDir)).rejects.toMatchObject({
+      code: localStorageErrorCodes.UNSAFE_TARGET
+    })
 
     const lockPath = path.join(ownerDir, '.unused-repo.cherry-clone.lock')
     await fs.writeFile(lockPath, JSON.stringify({ pid: process.pid }))
-    await expect(service.removeClonedRepo(repoDir)).rejects.toThrow()
+    await expect(service.removeClonedRepo(repoDir)).rejects.toMatchObject({
+      code: localStorageErrorCodes.TARGET_IN_USE
+    })
     await fs.unlink(lockPath)
 
     listStorageClaimsMock.mockReturnValue([{ path: repoDir, type: 'user' }])
-    await expect(service.removeClonedRepo(repoDir)).rejects.toThrow()
+    await expect(service.removeClonedRepo(repoDir)).rejects.toMatchObject({
+      code: localStorageErrorCodes.TARGET_IN_USE
+    })
     listStorageClaimsMock.mockReturnValue([])
+
+    // Detached retained worktree with null workspaceId/workspacePath still owns repo via commonDir.
+    const detachedWt = path.join(worktreesRoot, 'b', 'detached-wt')
+    await fs.mkdir(detachedWt, { recursive: true })
+    listAllActiveWithDetailsMock.mockReturnValue([
+      {
+        id: 'env-detached',
+        name: 'detached',
+        path: detachedWt,
+        workspacePath: null,
+        repoRoot: null,
+        commonDir: path.join(repoDir, '.git'),
+        boundSessions: []
+      }
+    ])
+    await expect(service.removeClonedRepo(repoDir)).rejects.toMatchObject({
+      code: localStorageErrorCodes.TARGET_IN_USE
+    })
+
+    // Also protect when metadata omits commonDir but `.git` pointer references the clone's worktrees dir.
+    const gitWorktreeAdmin = path.join(repoDir, '.git', 'worktrees', 'detached-wt')
+    await writeSizedFile(path.join(gitWorktreeAdmin, 'commondir'), 0)
+    await fs.writeFile(path.join(gitWorktreeAdmin, 'commondir'), '../..\n')
+    await fs.writeFile(path.join(detachedWt, '.git'), `gitdir: ${gitWorktreeAdmin}\n`)
+    listAllActiveWithDetailsMock.mockReturnValue([
+      {
+        id: 'env-detached-pointer',
+        name: 'detached-pointer',
+        path: detachedWt,
+        workspacePath: null,
+        repoRoot: null,
+        commonDir: null,
+        boundSessions: []
+      }
+    ])
+    await expect(service.removeClonedRepo(repoDir)).rejects.toMatchObject({
+      code: localStorageErrorCodes.TARGET_IN_USE
+    })
+    listAllActiveWithDetailsMock.mockReturnValue([])
 
     await service.removeClonedRepo(repoDir)
     await expect(fs.access(repoDir)).rejects.toThrow()
     await expect(fs.access(ownerDir)).rejects.toThrow()
   })
 
-  it('cleanSafeEnvironments releases only unreferenced risk-free environments', async () => {
+  it('cleanSafeEnvironments releases only existing unreferenced risk-free environments (skips missing and risky)', async () => {
     const safePath = path.join(worktreesRoot, 'b', 'safe')
     const riskyPath = path.join(worktreesRoot, 'b', 'risky')
+    const missingPath = path.join(worktreesRoot, 'b', 'missing')
     await writeSizedFile(path.join(safePath, 'f.bin'), 120)
     await writeSizedFile(path.join(riskyPath, 'f.bin'), 200)
 
     listUnreferencedMock.mockReturnValue([
       { id: 'env-safe', path: safePath },
-      { id: 'env-risky', path: riskyPath }
+      { id: 'env-risky', path: riskyPath },
+      { id: 'env-missing', path: missingPath }
     ])
     inspectReleaseMock.mockImplementation((id: string) => {
       if (id === 'env-risky') {
         return Promise.resolve({
           available: true,
           inUse: false,
-          pluginId: 'cherry.vcs',
+          pluginId: 'builtin.vcs',
           risks: [{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }],
           options: []
         })
@@ -394,7 +519,7 @@ describe('LocalStorageService', () => {
       return Promise.resolve({
         available: true,
         inUse: false,
-        pluginId: 'cherry.vcs',
+        pluginId: 'builtin.vcs',
         risks: [],
         options: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }]
       })
@@ -410,13 +535,15 @@ describe('LocalStorageService', () => {
     })
   })
 
-  it('uses configured worktree.rootDir for display while keeping orphan scanning inside the default root', async () => {
+  it('uses configured worktree.rootDir only from builtin.vcs while keeping orphan scanning inside the default root', async () => {
     const customRoot = path.join(outsideDir, 'custom-worktrees')
     const userFolder = path.join(customRoot, 'not-an-orphan')
     const defaultOrphan = path.join(worktreesRoot, 'default-orphan')
     await writeSizedFile(path.join(userFolder, 'notes.txt'), 32)
     await writeSizedFile(path.join(defaultOrphan, 'stale.txt'), 16)
-    getKvMock.mockReturnValue({ value: customRoot })
+    getKvMock.mockImplementation((pluginId: string, key: string) =>
+      pluginId === 'builtin.vcs' && key === 'settings.worktree.rootDir' ? { value: customRoot } : undefined
+    )
 
     const snapshot = await service.listEnvironments()
     expect(snapshot.worktreesRoot).toBe(customRoot)
@@ -468,17 +595,34 @@ describe('LocalStorageService', () => {
     await fs.symlink(realTargetPath, symlinkPath)
 
     await Promise.all([
+      fs.utimes(path.join(expiredSafePath, 'a.bin'), oldDate, oldDate),
       fs.utimes(expiredSafePath, oldDate, oldDate),
+      fs.utimes(path.join(recentMtimePath, 'b.bin'), recentDate, recentDate),
       fs.utimes(recentMtimePath, recentDate, recentDate),
+      fs.utimes(path.join(expiredRiskyPath, 'c.bin'), oldDate, oldDate),
       fs.utimes(expiredRiskyPath, oldDate, oldDate),
+      fs.utimes(path.join(expiredInUsePath, 'd.bin'), oldDate, oldDate),
       fs.utimes(expiredInUsePath, oldDate, oldDate),
+      fs.utimes(path.join(expiredUnavailablePath, 'e.bin'), oldDate, oldDate),
       fs.utimes(expiredUnavailablePath, oldDate, oldDate),
+      fs.utimes(path.join(expiredFailPath, 'f.bin'), oldDate, oldDate),
       fs.utimes(expiredFailPath, oldDate, oldDate)
     ])
+
+    // Nested recently modified ignored file with old checkout root mtime must still skip auto-release.
+    const nestedEnvPath = path.join(worktreesRoot, 'b', 'expired-nested-env')
+    await writeSizedFile(path.join(nestedEnvPath, 'sub', '.env'), 32)
+    await fs.utimes(path.join(nestedEnvPath, 'sub', '.env'), recentDate, recentDate)
+    await fs.utimes(path.join(nestedEnvPath, 'sub'), oldDate, oldDate)
+    await fs.utimes(nestedEnvPath, oldDate, oldDate)
+
+    const missingPath = path.join(worktreesRoot, 'b', 'expired-missing')
 
     listUnreferencedMock.mockReturnValue([
       { id: 'env-safe', path: expiredSafePath, createdAt: oldIso, updatedAt: oldIso },
       { id: 'env-recent-mtime', path: recentMtimePath, createdAt: oldIso, updatedAt: oldIso },
+      { id: 'env-nested-env', path: nestedEnvPath, createdAt: oldIso, updatedAt: oldIso },
+      { id: 'env-missing', path: missingPath, createdAt: oldIso, updatedAt: oldIso },
       { id: 'env-risky', path: expiredRiskyPath, createdAt: oldIso, updatedAt: oldIso },
       { id: 'env-in-use', path: expiredInUsePath, createdAt: oldIso, updatedAt: oldIso },
       { id: 'env-unavailable', path: expiredUnavailablePath, createdAt: oldIso, updatedAt: oldIso },
@@ -491,7 +635,7 @@ describe('LocalStorageService', () => {
         return Promise.resolve({
           available: true,
           inUse: false,
-          pluginId: 'cherry.vcs',
+          pluginId: 'builtin.vcs',
           risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 1 } }],
           options: []
         })
@@ -500,7 +644,7 @@ describe('LocalStorageService', () => {
         return Promise.resolve({
           available: true,
           inUse: true,
-          pluginId: 'cherry.vcs',
+          pluginId: 'builtin.vcs',
           risks: [],
           options: []
         })
@@ -509,7 +653,7 @@ describe('LocalStorageService', () => {
         return Promise.resolve({
           available: false,
           inUse: false,
-          pluginId: 'cherry.vcs',
+          pluginId: 'builtin.vcs',
           risks: [],
           options: []
         })
@@ -517,7 +661,7 @@ describe('LocalStorageService', () => {
       return Promise.resolve({
         available: true,
         inUse: false,
-        pluginId: 'cherry.vcs',
+        pluginId: 'builtin.vcs',
         risks: [],
         options: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }]
       })
@@ -530,7 +674,7 @@ describe('LocalStorageService', () => {
     const result = await service.sweepExpiredEnvironments(14, now)
     expect(result).toEqual({
       releasedCount: 1,
-      skippedCount: 5,
+      skippedCount: 7,
       failedCount: 1,
       freedBytes: 120
     })

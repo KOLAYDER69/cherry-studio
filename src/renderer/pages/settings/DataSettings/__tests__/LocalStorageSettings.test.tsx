@@ -32,7 +32,8 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: {
     request: requestMock,
     on: onMock
-  }
+  },
+  useIpcOn: vi.fn()
 }))
 
 vi.mock('@data/hooks/usePreference', () => ({
@@ -478,12 +479,118 @@ describe('LocalStorageSettings', () => {
       })
 
       fireEvent.click(within(legacyRow).getByRole('button', { name: 'common.clear' }))
-      await waitFor(() => expect(confirmSpy).toHaveBeenCalledOnce())
+      await waitFor(() =>
+        expect(confirmSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: 'settings.data.clear_cache.legacy_delete_warning.title',
+            okText: 'settings.data.clear_cache.legacy_delete_warning.confirm'
+          })
+        )
+      )
       await waitFor(() => expect(warningSpy).toHaveBeenCalledWith('settings.data.clear_cache.partial_success'))
       expect(requestMock).not.toHaveBeenCalledWith('app.cache_cleanup.run', expect.anything())
     } finally {
       warningSpy.mockRestore()
       confirmSpy.mockRestore()
     }
+  })
+
+  it('re-enables cache Clear buttons when cleanup resolves after switching to worktrees subview and back', async () => {
+    let finishCleanup!: (value: { results: Array<{ group: string; status: string }> }) => void
+    const previousImpl = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((route: string, input?: { groups?: string[] }) => {
+      if (route === 'app.cache_cleanup.run') {
+        return new Promise((resolve) => {
+          finishCleanup = resolve
+        })
+      }
+      return previousImpl(route, input)
+    })
+
+    render(<LocalStorageSettings />)
+    const normalRow = await waitFor(() => {
+      const el = screen.getByTestId('local-storage-cache-normal_cache')
+      expect(within(el).getByRole('button', { name: 'common.clear' })).toBeEnabled()
+      return el
+    })
+
+    fireEvent.click(within(normalRow).getByRole('button', { name: 'common.clear' }))
+    await waitFor(() => expect(within(normalRow).getByRole('button', { name: 'common.clear' })).toBeDisabled())
+
+    fireEvent.click(screen.getByText('settings.data.local_storage.overview.worktrees'))
+    await waitFor(() => expect(screen.getByText('feat/live')).toBeInTheDocument())
+
+    finishCleanup({ results: [{ group: 'normal_cache', status: 'cleared' }] })
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    await waitFor(() => {
+      const row = screen.getByTestId('local-storage-cache-normal_cache')
+      expect(within(row).getByRole('button', { name: 'common.clear' })).toBeEnabled()
+    })
+  })
+
+  it('keeps missing-environment record cleanup strictly record-only even if inspect_release reports available', async () => {
+    const missingEnv = {
+      ...mockSnapshot.environments[1],
+      id: 'env-missing',
+      name: 'missing',
+      branch: 'feat/missing',
+      pathStatus: 'missing' as const,
+      status: 'missing' as const
+    }
+    const previousImpl = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((route: string, input?: unknown) => {
+      if (route === 'app.local_storage.list_environments') {
+        return Promise.resolve({ ...mockSnapshot, environments: [missingEnv], orphanDirectories: [] })
+      }
+      return previousImpl(route, input)
+    })
+
+    render(<LocalStorageSettings view="worktrees" />)
+    const missingRow = await waitFor(() => screen.getByTestId('local-storage-env-env-missing'))
+    fireEvent.click(within(missingRow).getByRole('button', { name: 'settings.data.local_storage.action.clean_record' }))
+
+    await waitFor(() => expect(screen.getByText('settings.data.local_storage.modal.missing_title')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'settings.data.local_storage.modal.confirm_missing' }))
+
+    await waitFor(() =>
+      expect(requestMock).toHaveBeenCalledWith('agent.workspace.environment.release', {
+        environmentId: 'env-missing',
+        keepFiles: true,
+        force: false,
+        options: {}
+      })
+    )
+    expect(requestMock).not.toHaveBeenCalledWith('agent.workspace.environment.inspect_release', expect.anything())
+  })
+
+  it('keeps overview fallback total while any cache inspection group is still pending', async () => {
+    let resolveLogs!: (value: unknown) => void
+    const previousImpl = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((route: string, input?: { groups?: string[] }) => {
+      if (route === 'app.cache_cleanup.inspect' && input?.groups?.includes('logs')) {
+        return new Promise((resolve) => {
+          resolveLogs = resolve
+        })
+      }
+      return previousImpl(route, input)
+    })
+
+    render(<LocalStorageSettings />)
+    await waitFor(() => {
+      const normalRow = screen.getByTestId('local-storage-cache-normal_cache')
+      expect(within(normalRow).queryByText('settings.data.clear_cache.calculating')).not.toBeInTheDocument()
+    })
+    const overviewSection = document.getElementById('setting-data-local-storage-overview')!
+    // mockOverview.totalBytes is 7936 B = 7.8 KB (fallback retained until logs settles too).
+    expect(overviewSection.textContent).toContain('7.8 KB')
+
+    resolveLogs({
+      results: [{ group: 'logs', size: { bytes: 1024, accuracy: 'exact', completeness: 'complete' } }]
+    })
+    await waitFor(() => {
+      const logsRow = screen.getByTestId('local-storage-cache-logs')
+      expect(within(logsRow).queryByText('settings.data.clear_cache.calculating')).not.toBeInTheDocument()
+    })
   })
 })

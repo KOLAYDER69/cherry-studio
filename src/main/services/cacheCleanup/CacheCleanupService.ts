@@ -11,7 +11,7 @@ import type {
 
 import { clearLegacyV1, inspectLegacyV1 } from './legacyV1'
 import { clearLogs, inspectLogs, sweepAgedLogs } from './logs'
-import { clearOrphanedData, inspectOrphanedData } from './orphanedData'
+import { clearOrphanedData, inspectOrphanedData, inspectOrphanedDataDetailed } from './orphanedData'
 import { clearNormalCache, clearSiteData, inspectNormalCache, inspectSiteData } from './sessionData'
 import { issue, resultFromSteps, toSizeSnapshot } from './shared'
 
@@ -71,6 +71,30 @@ class CacheCleanupService {
 
   public inspect(groups: CacheCleanupGroup[]): Promise<CacheCleanupInspection> {
     return inspectCacheCleanup(groups)
+  }
+
+  /** Inspects groups in one pass and reports orphaned-data bytes located under `app.userdata.data`. */
+  public async inspectWithOverlap(
+    groups: CacheCleanupGroup[]
+  ): Promise<{ results: CacheCleanupGroupInspection[]; appDataOverlapBytes: number }> {
+    let appDataOverlapBytes = 0
+    const results = await Promise.all(
+      groups.map(async (group): Promise<CacheCleanupGroupInspection> => {
+        if (group !== 'orphaned_data') return inspectGroup(group)
+        try {
+          const detailed = await inspectOrphanedDataDetailed()
+          appDataOverlapBytes = detailed.appDataOverlapBytes
+          return { group, size: detailed.snapshot }
+        } catch (error) {
+          logger.error('Unexpected cache cleanup inspection failure', { group, error })
+          return {
+            group,
+            size: toSizeSnapshot({ bytes: 0, issues: [issue(group, 'inspection_failed')] }, 'exact')
+          }
+        }
+      })
+    )
+    return { results, appDataOverlapBytes }
   }
 
   public run(groups: CacheCleanupGroup[]): Promise<CacheCleanupRunResult> {

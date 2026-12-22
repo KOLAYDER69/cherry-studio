@@ -137,6 +137,7 @@ export function useCacheCleanupChecklist({
   const inspectionGeneration = useRef(0)
   const inspectionAbortController = useRef<AbortController | null>(null)
   const activeRef = useRef(active)
+  const mountedRef = useRef(true)
   const onClearRef = useRef(onClear)
   const onClearedAllRef = useRef(onClearedAll)
 
@@ -177,6 +178,13 @@ export function useCacheCleanupChecklist({
   }, [])
 
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
     activeRef.current = active
     if (active) {
       void refreshInspections()
@@ -199,34 +207,51 @@ export function useCacheCleanupChecklist({
   const totalEstimated = selectedStates.some((state) => state.inspection?.size.accuracy === 'estimated')
   const canConfirm = !cleaning && selectedGroups.length > 0 && !totalLoading
 
-  const confirmLegacyV1Selection = useCallback(async () => {
-    const confirmed = await popup.confirm({
-      title: t('settings.data.clear_cache.legacy_warning.title'),
-      content: (
-        <Alert
-          type="error"
-          showIcon
-          className="shadow-none"
-          message={t('settings.data.clear_cache.legacy_warning.message')}
-          description={t('settings.data.clear_cache.legacy_warning.description')}
-        />
-      ),
-      icon: null,
-      okText: t('settings.data.clear_cache.legacy_warning.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      maskClosable: false,
-      closable: false
-    })
-    return confirmed && activeRef.current
-  }, [t])
+  const confirmLegacyV1 = useCallback(
+    async (mode: 'select' | 'delete') => {
+      const keys =
+        mode === 'delete'
+          ? {
+              title: 'settings.data.clear_cache.legacy_delete_warning.title',
+              message: 'settings.data.clear_cache.legacy_delete_warning.message',
+              description: 'settings.data.clear_cache.legacy_delete_warning.description',
+              confirm: 'settings.data.clear_cache.legacy_delete_warning.confirm'
+            }
+          : {
+              title: 'settings.data.clear_cache.legacy_warning.title',
+              message: 'settings.data.clear_cache.legacy_warning.message',
+              description: 'settings.data.clear_cache.legacy_warning.description',
+              confirm: 'settings.data.clear_cache.legacy_warning.confirm'
+            }
+      const confirmed = await popup.confirm({
+        title: t(keys.title),
+        content: (
+          <Alert
+            type="error"
+            showIcon
+            className="shadow-none"
+            message={t(keys.message)}
+            description={t(keys.description)}
+          />
+        ),
+        icon: null,
+        okText: t(keys.confirm),
+        cancelText: t('common.cancel'),
+        okButtonProps: { danger: true },
+        maskClosable: false,
+        closable: false
+      })
+      return confirmed && activeRef.current
+    },
+    [t]
+  )
 
   const toggleGroup = useCallback(
     async (group: CacheCleanupGroup, checked: boolean) => {
       if (cleaning) return
 
       if (group === 'legacy_v1' && checked) {
-        if (!(await confirmLegacyV1Selection())) return
+        if (!(await confirmLegacyV1('select'))) return
       }
 
       setSelected((current) => {
@@ -236,7 +261,7 @@ export function useCacheCleanupChecklist({
         return next
       })
     },
-    [cleaning, confirmLegacyV1Selection]
+    [cleaning, confirmLegacyV1]
   )
 
   const clearSingleGroup = useCallback(
@@ -244,7 +269,7 @@ export function useCacheCleanupChecklist({
       if (cleaning || cleaningGroup !== null) return
 
       if (group === 'legacy_v1') {
-        if (!(await confirmLegacyV1Selection())) return
+        if (!(await confirmLegacyV1('delete'))) return
       }
 
       setCleaningGroup(group)
@@ -252,14 +277,17 @@ export function useCacheCleanupChecklist({
       try {
         await onClearRef.current([group])
       } finally {
-        if (activeRef.current) {
+        // Always release busy flags across subview switches; only inspection refresh waits for visibility.
+        if (mountedRef.current) {
           setCleaningGroup(null)
           setCleaning(false)
+        }
+        if (activeRef.current) {
           void refreshInspections()
         }
       }
     },
-    [cleaning, cleaningGroup, confirmLegacyV1Selection, refreshInspections]
+    [cleaning, cleaningGroup, confirmLegacyV1, refreshInspections]
   )
 
   const renderSize = useCallback(
@@ -307,16 +335,19 @@ export function useCacheCleanupChecklist({
     if (!canConfirm) return
 
     setCleaning(true)
-    const remaining = await onClearRef.current(selectedGroups)
-    if (!activeRef.current) return
-    if (remaining.length === 0 && onClearedAllRef.current) {
-      onClearedAllRef.current()
-      return
+    try {
+      const remaining = await onClearRef.current(selectedGroups)
+      if (!activeRef.current) return
+      if (remaining.length === 0 && onClearedAllRef.current) {
+        onClearedAllRef.current()
+        return
+      }
+      setSelected(new Set(remaining))
+      setHasRunCleanup(remaining.length > 0)
+      void refreshInspections()
+    } finally {
+      if (mountedRef.current) setCleaning(false)
     }
-    setSelected(new Set(remaining))
-    setHasRunCleanup(remaining.length > 0)
-    setCleaning(false)
-    void refreshInspections()
   }, [canConfirm, refreshInspections, selectedGroups])
 
   return {

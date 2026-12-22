@@ -249,6 +249,11 @@ export class AgentWorkspaceStorageService extends BaseService {
     )
   }
 
+  /** True when any in-flight provisioning, rollback, release, or cleanup holds an overlapping reservation. */
+  hasOverlappingReservation(targetPath: string): boolean {
+    return [...this.reservations].some((reservation) => reservation.overlaps(targetPath))
+  }
+
   /** Protects an environment during provisioning, rollback or release. */
   reserveEnvironmentPath(envPath: string): () => void {
     if ([...this.reservations].some((reservation) => reservation.overlaps(envPath))) {

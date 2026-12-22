@@ -32,8 +32,8 @@ import {
   SettingRowTitle,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
-import { ipcApi } from '@renderer/ipc'
-import { usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { clearPluginUiPersistCache, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
@@ -271,6 +271,7 @@ export function PluginSchemaSettingsSection({
   const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
   const currentSettings = useRef(settings)
   const localEdits = useRef({ drafts: new Set<string>(), saves: 0 })
+  const loadRequestIdRef = useRef(0)
   const aliveRef = useRef(true)
 
   useEffect(() => {
@@ -285,16 +286,30 @@ export function PluginSchemaSettingsSection({
     setSettings(next)
   }, [])
 
-  const loadSettings = useCallback(async () => {
-    try {
-      const loaded = await ipcApi.request('plugin.settings.get', { pluginId })
-      if (!aliveRef.current) return
-      if (localEdits.current.saves > 0 || localEdits.current.drafts.size > 0) return
-      applySettings(loaded)
-    } catch {
-      if (aliveRef.current) applySettings(null)
-    }
-  }, [applySettings, pluginId])
+  const loadSettings = useCallback(
+    async (options?: { readonly force?: boolean }) => {
+      const requestId = ++loadRequestIdRef.current
+      try {
+        const loaded = await ipcApi.request('plugin.settings.get', { pluginId })
+        if (!aliveRef.current || requestId !== loadRequestIdRef.current) return
+        if (!options?.force && (localEdits.current.saves > 0 || localEdits.current.drafts.size > 0)) return
+        if (currentSettings.current && loaded.generation < currentSettings.current.generation) return
+        applySettings(loaded)
+      } catch {
+        if (aliveRef.current && requestId === loadRequestIdRef.current) applySettings(null)
+      }
+    },
+    [applySettings, pluginId]
+  )
+
+  useIpcOn('plugin.storage_cleared', (event) => {
+    if (event.pluginId !== pluginId || event.scope !== 'data') return
+    if (currentSettings.current && event.generation <= currentSettings.current.generation) return
+    clearPluginUiPersistCache(pluginId, 'data')
+    localEdits.current.drafts.clear()
+    applySettings({ generation: event.generation, values: {} })
+    void loadSettings({ force: true })
+  })
 
   useEffect(() => {
     void loadSettings()

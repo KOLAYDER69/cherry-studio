@@ -15,7 +15,7 @@ import {
   Trash2
 } from 'lucide-react'
 import type React from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { localStorageSettingsSlot } from '@cherrystudio/plugin-sdk/ui'
@@ -250,35 +250,69 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
   const [worktreeAutoReleaseDays, setWorktreeAutoReleaseDays] = usePreference(
     'data.local_storage.worktree_auto_release_days'
   )
+  const mountedRef = useRef(true)
+  const overviewReqIdRef = useRef(0)
+  const envsReqIdRef = useRef(0)
+  const cleaningSafeRef = useRef(false)
+  const eventRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (eventRefreshTimerRef.current !== null) {
+        clearTimeout(eventRefreshTimerRef.current)
+        eventRefreshTimerRef.current = null
+      }
+    }
+  }, [])
 
   const refreshOverview = useCallback(async () => {
+    const requestId = ++overviewReqIdRef.current
     setLoadingOverview(true)
-    setOverviewRefreshTick((tick) => tick + 1)
     try {
       const next = await ipcApi.request('app.local_storage.inspect_overview')
+      if (!mountedRef.current || requestId !== overviewReqIdRef.current) return
       setOverview(next)
     } catch (error) {
+      if (!mountedRef.current || requestId !== overviewReqIdRef.current) return
       logger.warn('Failed to inspect local storage overview', error as Error)
       toast.error(t('settings.data.local_storage.toast.load_failed'))
     } finally {
-      setLoadingOverview(false)
+      if (mountedRef.current && requestId === overviewReqIdRef.current) {
+        setLoadingOverview(false)
+      }
     }
   }, [t])
 
+  const handleManualRefreshOverview = useCallback(() => {
+    setOverviewRefreshTick((tick) => tick + 1)
+    void refreshOverview()
+  }, [refreshOverview])
+
   const refreshEnvironments = useCallback(async () => {
+    const requestId = ++envsReqIdRef.current
     setLoadingEnvs(true)
     try {
       const next = await ipcApi.request('app.local_storage.list_environments')
+      if (!mountedRef.current || requestId !== envsReqIdRef.current) return
       setSnapshot(next)
     } catch (error) {
+      if (!mountedRef.current || requestId !== envsReqIdRef.current) return
       logger.warn('Failed to list managed workspace environments', error as Error)
       toast.error(t('settings.data.local_storage.toast.load_failed'))
     } finally {
-      setLoadingEnvs(false)
+      if (mountedRef.current && requestId === envsReqIdRef.current) {
+        setLoadingEnvs(false)
+      }
     }
   }, [t])
 
   const refreshAll = useCallback(() => {
+    if (eventRefreshTimerRef.current !== null) {
+      clearTimeout(eventRefreshTimerRef.current)
+      eventRefreshTimerRef.current = null
+    }
     void Promise.all([refreshOverview(), refreshEnvironments()])
   }, [refreshOverview, refreshEnvironments])
 
@@ -299,10 +333,14 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
 
   useEffect(() => {
     return ipcApi.on('agent.workspace.environment.changed', () => {
-      void refreshEnvironments()
-      void refreshOverview()
+      if (cleaningSafeRef.current) return
+      if (eventRefreshTimerRef.current !== null) clearTimeout(eventRefreshTimerRef.current)
+      eventRefreshTimerRef.current = setTimeout(() => {
+        eventRefreshTimerRef.current = null
+        refreshAll()
+      }, 150)
     })
-  }, [refreshEnvironments, refreshOverview])
+  }, [refreshAll])
 
   const handleOpenPath = (targetPath?: string) => {
     if (!targetPath) return
@@ -346,6 +384,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
 
   const handleCleanSafe = async () => {
     if (cleaningSafe || counts.safe === 0) return
+    cleaningSafeRef.current = true
     setCleaningSafe(true)
     try {
       const result = await ipcApi.request('app.local_storage.clean_safe_environments')
@@ -365,12 +404,15 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
           })
         )
       }
-      refreshAll()
     } catch (error) {
       logger.error('Failed to clean safe workspace environments', error as Error)
       toast.error(t('settings.data.local_storage.toast.action_failed'))
     } finally {
-      setCleaningSafe(false)
+      cleaningSafeRef.current = false
+      if (mountedRef.current) {
+        setCleaningSafe(false)
+        refreshAll()
+      }
     }
   }
 
@@ -428,15 +470,18 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
     () => CLEANUP_OPTIONS.filter(({ group }) => cacheChecklist.visibleGroups.includes(group)),
     [cacheChecklist.visibleGroups]
   )
-  const anyCacheLoaded = visibleCacheOptions.some(({ group }) => !cacheChecklist.optionStates[group].loading)
+  const allCacheLoaded =
+    visibleCacheOptions.length > 0 &&
+    visibleCacheOptions.every(({ group }) => !cacheChecklist.optionStates[group].loading)
   const nonCacheBytes = OVERVIEW_CATEGORY_ORDER.reduce((sum, key) => sum + (categoryMap.get(key)?.bytes ?? 0), 0)
   const cacheBytesSum = visibleCacheOptions.reduce(
     (sum, { group }) => sum + (cacheChecklist.optionStates[group].inspection?.size.bytes ?? 0),
     0
   )
-  const displayTotalBytes = anyCacheLoaded ? nonCacheBytes + cacheBytesSum : (overview?.totalBytes ?? 0)
+  const displayTotalBytes = allCacheLoaded ? nonCacheBytes + cacheBytesSum : (overview?.totalBytes ?? 0)
   const displayCompleteness: 'complete' | 'partial' =
     overview?.completeness === 'partial' ||
+    (!allCacheLoaded && !overview) ||
     visibleCacheOptions.some(({ group }) => {
       const state = cacheChecklist.optionStates[group]
       return (
@@ -453,7 +498,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
       bytes: categoryMap.get(key)?.bytes ?? 0,
       color: SEGMENT_COLORS[key]
     })),
-    ...(anyCacheLoaded
+    ...(allCacheLoaded
       ? visibleCacheOptions.map(({ group, titleKey }) => ({
           key: group,
           label: t(titleKey),
@@ -927,7 +972,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
                     size="icon-sm"
                     className="size-7 text-muted-foreground hover:text-foreground"
                     aria-label={t('settings.data.local_storage.overview.refresh_aria')}
-                    onClick={() => void refreshOverview()}
+                    onClick={handleManualRefreshOverview}
                     disabled={loadingOverview}>
                     <RefreshCw className={cn('size-3.5', loadingOverview && 'animate-spin')} />
                   </Button>

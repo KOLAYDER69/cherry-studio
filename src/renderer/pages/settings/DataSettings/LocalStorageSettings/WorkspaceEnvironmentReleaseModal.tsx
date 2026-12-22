@@ -23,6 +23,7 @@ import { ipcApi } from '@renderer/ipc'
 import { usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
+import { localStorageErrorCodes } from '@shared/ipc/errors/localStorage'
 import type {
   LocalStorageClonedRepo,
   LocalStorageManagedEnvironment,
@@ -99,13 +100,13 @@ export const WorkspaceEnvironmentReleaseModal: React.FC<Props> = ({ target, open
     if (!open || !target) return
     setSubmitting(false)
     setInspectFailed(false)
-    if (target.kind === 'managed' || target.kind === 'missing') {
+    if (target.kind === 'managed') {
       void refreshInspection(target.environment)
     } else {
       setInspection(null)
       setInspecting(false)
       setOptionValues({})
-      setMode('delete')
+      setMode(target.kind === 'missing' ? 'keep' : 'delete')
     }
   }, [open, target, refreshInspection])
 
@@ -126,10 +127,10 @@ export const WorkspaceEnvironmentReleaseModal: React.FC<Props> = ({ target, open
         await ipcApi.request('app.local_storage.remove_cloned_repo', { path: target.repo.path })
         toast.success(t('settings.data.local_storage.toast.repo_removed', { name: target.repo.name }))
       } else if (target.kind === 'missing') {
-        const keepFiles = !inspection?.available
+        // Always record-only so a directory restored after the snapshot can never be physically deleted.
         await ipcApi.request('agent.workspace.environment.release', {
           environmentId: target.environment.id,
-          keepFiles,
+          keepFiles: true,
           force: false,
           options: {}
         })
@@ -166,6 +167,15 @@ export const WorkspaceEnvironmentReleaseModal: React.FC<Props> = ({ target, open
       if (target.kind === 'managed' && code === 'WORKSPACE_ENVIRONMENT_RELEASE_RISKS') {
         toast.warning(t('settings.data.local_storage.toast.risks_changed'))
         await refreshInspection(target.environment)
+      } else if (code === localStorageErrorCodes.TARGET_NOT_FOUND) {
+        toast.warning(t('settings.data.local_storage.toast.target_not_found'))
+        onOpenChange(false)
+        onCompleted()
+      } else if (code === localStorageErrorCodes.TARGET_IN_USE) {
+        toast.warning(t('settings.data.local_storage.toast.target_in_use'))
+        onCompleted()
+      } else if (code === localStorageErrorCodes.UNSAFE_TARGET) {
+        toast.error(t('settings.data.local_storage.toast.unsafe_target'))
       } else {
         logger.error('Failed to release local storage target', error as Error)
         toast.error(t('settings.data.local_storage.toast.action_failed'))

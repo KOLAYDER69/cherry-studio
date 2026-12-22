@@ -17,7 +17,8 @@ import { loggerService } from '@logger'
 import { workspaceEnvironmentService } from '@main/ai/agents/WorkspaceEnvironmentService'
 import { cacheCleanupService, isNodeError, measurePaths } from '@main/services/cacheCleanup'
 import { isSameOrInside } from '@main/utils/file'
-import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { localStorageErrorCodes } from '@shared/ipc/errors/localStorage'
 import type {
   LocalStorageCategoryUsage,
   LocalStorageCleanSafeResult,
@@ -33,10 +34,11 @@ import type {
 const logger = loggerService.withContext('LocalStorageService')
 
 const CLONE_LOCK_STALE_GRACE_MS = 5_000
-const REPO_SCAN_MAX_DEPTH = 4
+const REPO_SCAN_MAX_DEPTH = 32
 const ENV_INSPECT_CONCURRENCY = 4
 const MS_PER_DAY = 24 * 60 * 60 * 1000
-const VCS_PLUGIN_ID = 'cherry.vcs'
+const MAX_ACTIVITY_SCAN_ENTRIES = 25_000
+export const VCS_PLUGIN_ID = 'builtin.vcs'
 const VCS_WORKTREE_ROOT_SETTING_KEY = 'settings.worktree.rootDir'
 
 export interface LocalStorageSweepExpiredResult {
@@ -327,27 +329,112 @@ async function scanOrphanWorktreeDirs(
   return orphans.sort((a, b) => a.localeCompare(b))
 }
 
+async function resolveGitWorktreeRepoPaths(envPath: string): Promise<string[]> {
+  const gitPointerPath = path.join(envPath, '.git')
+  let stats
+  try {
+    stats = await fs.lstat(gitPointerPath)
+  } catch {
+    return []
+  }
+  if (!stats.isFile() || stats.isSymbolicLink()) return []
+  try {
+    const content = await fs.readFile(gitPointerPath, 'utf8')
+    const match = content.match(/^gitdir:\s*(.+)$/m)
+    if (!match?.[1]) return []
+    const gitDir = path.resolve(envPath, match[1].trim())
+    const refs = [gitDir]
+    try {
+      const commonRaw = await fs.readFile(path.join(gitDir, 'commondir'), 'utf8')
+      const commonTrimmed = commonRaw.trim()
+      if (commonTrimmed) refs.push(path.resolve(gitDir, commonTrimmed))
+    } catch {
+      // No commondir file; gitDir alone still protects the backing repository.
+    }
+    return refs
+  } catch {
+    return []
+  }
+}
+
+async function collectEnvOwnedRepoVariants(
+  envs: readonly AgentWorkspaceEnvironmentDetail[]
+): Promise<Array<{ envPath: SafePathVariants; backingPaths: SafePathVariants[] }>> {
+  return Promise.all(
+    envs.map(async (env) => {
+      const gitRefs = await resolveGitWorktreeRepoPaths(env.path)
+      const uniqueBacking = new Set<string>()
+      for (const candidate of [env.workspacePath, env.repoRoot, env.commonDir, ...gitRefs]) {
+        if (candidate) uniqueBacking.add(candidate)
+      }
+      return {
+        envPath: resolvePathVariantsSafe(env.path),
+        backingPaths: [...uniqueBacking].map((p) => resolvePathVariantsSafe(p))
+      }
+    })
+  )
+}
+
+async function inspectEnvironmentPathStatus(targetPath: string): Promise<'exists' | 'missing' | 'inaccessible'> {
+  try {
+    const stats = await fs.lstat(targetPath)
+    if (stats.isSymbolicLink() || !stats.isDirectory()) return 'inaccessible'
+    return 'exists'
+  } catch (error) {
+    return isNodeError(error, 'ENOENT') ? 'missing' : 'inaccessible'
+  }
+}
+
+async function hasRecentWorktreeActivity(rootPath: string, cutoffMs: number): Promise<'idle' | 'recent' | 'uncertain'> {
+  const stack: string[] = [rootPath]
+  let visited = 0
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    let stats
+    try {
+      stats = await fs.lstat(current)
+    } catch {
+      return 'uncertain'
+    }
+    visited += 1
+    if (visited > MAX_ACTIVITY_SCAN_ENTRIES) return 'uncertain'
+    if (stats.mtimeMs > cutoffMs) return 'recent'
+    if (stats.isSymbolicLink() || !stats.isDirectory()) continue
+    if (current !== rootPath && path.basename(current) === 'node_modules') continue
+    let entries
+    try {
+      entries = await fs.readdir(current)
+    } catch {
+      return 'uncertain'
+    }
+    for (const entry of entries) {
+      stack.push(path.join(current, entry))
+    }
+  }
+  return 'idle'
+}
+
 async function assertRemovableManagedChild(root: string, targetPath: string, label: string): Promise<string> {
   let rootStats
   try {
     rootStats = await fs.lstat(root)
   } catch (error) {
     if (isNodeError(error, 'ENOENT')) {
-      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `${label} root does not exist`)
+      throw new IpcError(localStorageErrorCodes.TARGET_NOT_FOUND, `${label} root does not exist`)
     }
     throw error
   }
   if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) {
-    throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `${label} root is not a valid directory`)
+    throw new IpcError(localStorageErrorCodes.UNSAFE_TARGET, `${label} root is not a valid directory`)
   }
 
   const resolvedRoot = path.resolve(root)
   const resolvedTarget = path.resolve(targetPath)
   if (!isStrictlyInside(resolvedRoot, resolvedTarget)) {
-    throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Refusing to remove path outside ${label} root`)
+    throw new IpcError(localStorageErrorCodes.UNSAFE_TARGET, `Refusing to remove path outside ${label} root`)
   }
   if (await hasSymlinkSegmentBetween(resolvedRoot, resolvedTarget)) {
-    throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Refusing to remove symlinked path inside ${label} root`)
+    throw new IpcError(localStorageErrorCodes.UNSAFE_TARGET, `Refusing to remove symlinked path inside ${label} root`)
   }
 
   let targetStats
@@ -355,12 +442,12 @@ async function assertRemovableManagedChild(root: string, targetPath: string, lab
     targetStats = await fs.lstat(resolvedTarget)
   } catch (error) {
     if (isNodeError(error, 'ENOENT')) {
-      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Target ${label} directory no longer exists`)
+      throw new IpcError(localStorageErrorCodes.TARGET_NOT_FOUND, `Target ${label} directory no longer exists`)
     }
     throw error
   }
   if (targetStats.isSymbolicLink() || !targetStats.isDirectory()) {
-    throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Target ${label} path is not a directory`)
+    throw new IpcError(localStorageErrorCodes.UNSAFE_TARGET, `Target ${label} path is not a directory`)
   }
 
   const [canonicalRoot, canonicalTarget] = await Promise.all([
@@ -368,31 +455,12 @@ async function assertRemovableManagedChild(root: string, targetPath: string, lab
     resolveCanonicalSafe(resolvedTarget)
   ])
   if (!canonicalRoot || !canonicalTarget || !isStrictlyInside(canonicalRoot, canonicalTarget)) {
-    throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Target ${label} path escapes managed root`)
+    throw new IpcError(localStorageErrorCodes.UNSAFE_TARGET, `Target ${label} path escapes managed root`)
   }
   if (await pathContainsActiveUserData(resolvedTarget)) {
-    throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Refusing to remove directory containing active userData`)
+    throw new IpcError(localStorageErrorCodes.UNSAFE_TARGET, `Refusing to remove directory containing active userData`)
   }
   return resolvedTarget
-}
-
-async function listRuntimeNonModelTargets(
-  runtimeDir: string
-): Promise<{ targets: Array<{ item: string; path: string }>; issueCount: number }> {
-  let entries: string[]
-  try {
-    entries = await fs.readdir(runtimeDir)
-  } catch (error) {
-    if (isNodeError(error, 'ENOENT')) return { targets: [], issueCount: 0 }
-    logger.warn('Failed to read Runtime directory', { runtimeDir, error })
-    return { targets: [], issueCount: 1 }
-  }
-  return {
-    targets: entries
-      .filter((name) => name !== 'models')
-      .map((name) => ({ item: `runtime:${name}`, path: path.join(runtimeDir, name) })),
-    issueCount: 0
-  }
 }
 
 export class LocalStorageService {
@@ -401,13 +469,18 @@ export class LocalStorageService {
   async inspectOverview(): Promise<LocalStorageOverview> {
     const appUserData = application.getPath('app.userdata')
     const appDataDir = application.getPath('app.userdata.data')
+    const runtimeDir = application.getPath('app.userdata.runtime')
+    const runtimeModelsDir = application.getPath('app.userdata.runtime.models')
+    const toolchainDir = application.getPath('app.userdata.toolchain')
+    const traceDir = application.getPath('feature.trace')
+    const miseCacheDir = application.getPath('feature.binary.data.cache')
+    const npmCacheDir = application.getPath('feature.binary.data.npm_cache')
+    const aubeCacheDir = application.getPath('feature.binary.data.aube_metadata_cache')
     const homePath = application.getPath('sys.home')
     const { defaultRoot: defaultWorktreesRoot, activeRoot: activeWorktreesRoot } = resolveActiveWorktreesRoot()
     const reposRoot = application.getPath('feature.plugins.user_assets.repos')
     const ovmsDir = application.getPath('feature.ovms')
-    const runtimeDir = path.join(appUserData, 'Runtime')
-    const runtimeModelsDir = path.join(runtimeDir, 'models')
-    const toolchainDir = path.join(appUserData, 'Toolchain')
+    const ovmsModelsDir = application.getPath('feature.ovms.models')
 
     const activeEnvs = agentWorkspaceEnvironmentService.listAllActiveWithDetails()
     const workspaces = agentWorkspaceService.listStorageClaims()
@@ -433,8 +506,6 @@ export class LocalStorageService {
         return { freeBytes: null, totalBytes: null }
       })
 
-    const runtimeOther = await listRuntimeNonModelTargets(runtimeDir)
-
     const [
       disk,
       worktreesMeasure,
@@ -443,7 +514,8 @@ export class LocalStorageService {
       appDataMeasure,
       localModelsMeasure,
       dependenciesMeasure,
-      cacheInspection
+      cacheInspection,
+      envRepoRefs
     ] = await Promise.all([
       diskPromise,
       measurePaths(worktreeTargets),
@@ -452,18 +524,30 @@ export class LocalStorageService {
       measurePaths([{ item: 'app_data', path: appDataDir }]),
       measurePaths([
         { item: 'runtime_models', path: runtimeModelsDir },
-        { item: 'ovms', path: ovmsDir }
+        { item: 'ovms_models', path: ovmsModelsDir }
       ]),
-      measurePaths([{ item: 'toolchain', path: toolchainDir }, ...runtimeOther.targets]),
-      cacheCleanupService.inspect(['normal_cache', 'logs', 'orphaned_data'])
+      measurePaths([
+        {
+          item: 'toolchain',
+          path: toolchainDir,
+          excludedPaths: new Set([path.resolve(miseCacheDir), path.resolve(npmCacheDir), path.resolve(aubeCacheDir)])
+        },
+        {
+          item: 'runtime',
+          path: runtimeDir,
+          excludedPaths: new Set([path.resolve(runtimeModelsDir), path.resolve(traceDir)])
+        },
+        {
+          item: 'ovms_tools',
+          path: ovmsDir,
+          excludedPaths: new Set([path.resolve(ovmsModelsDir)])
+        }
+      ]),
+      cacheCleanupService.inspectWithOverlap(['normal_cache', 'logs', 'orphaned_data']),
+      collectEnvOwnedRepoVariants(activeEnvs)
     ])
 
     const workspaceVariants = workspaces.map((ws) => resolvePathVariantsSafe(ws.path))
-    const envParentVariants = activeEnvs
-      .map((env) => env.workspacePath)
-      .filter((p): p is string => Boolean(p))
-      .map((p) => resolvePathVariantsSafe(p))
-    const envPathVariants = activeEnvs.map((env) => resolvePathVariantsSafe(env.path))
 
     const clonedRepos: LocalStorageClonedRepo[] = await mapWithConcurrency(
       repoDirs,
@@ -477,13 +561,12 @@ export class LocalStorageService {
         const boundWorkspaceCount = workspaceVariants.filter(
           (ws) => containsResolvedPath(repoVariants, ws) || containsResolvedPath(ws, repoVariants)
         ).length
-        const boundEnvironmentCount =
-          envPathVariants.filter(
-            (env) => containsResolvedPath(repoVariants, env) || containsResolvedPath(env, repoVariants)
-          ).length +
-          envParentVariants.filter(
-            (parent) => containsResolvedPath(repoVariants, parent) || containsResolvedPath(parent, repoVariants)
-          ).length
+        const boundEnvironmentCount = envRepoRefs.filter(
+          ({ envPath, backingPaths }) =>
+            containsResolvedPath(repoVariants, envPath) ||
+            containsResolvedPath(envPath, repoVariants) ||
+            overlapsAny(repoVariants, backingPaths)
+        ).length
         const sizeCompleteness: LocalStorageCompleteness = measure.issues.length > 0 ? 'partial' : 'complete'
         const displayPath = path.relative(reposRoot, repoPath).replace(/\\/g, '/')
         return {
@@ -506,17 +589,14 @@ export class LocalStorageService {
       if (entry.size.bytes === null || entry.size.completeness === 'partial') cacheIssueCount += 1
       if (entry.size.bytes !== null) cacheBytes += entry.size.bytes
     }
+    const netAppDataBytes = Math.max(0, appDataMeasure.bytes - cacheInspection.appDataOverlapBytes)
 
     const categories: LocalStorageCategoryUsage[] = [
       toCategoryUsage('worktrees', worktreesMeasure.bytes, worktreesMeasure.issues.length),
       toCategoryUsage('repos', reposMeasure.bytes, reposMeasure.issues.length),
-      toCategoryUsage('app_data', appDataMeasure.bytes, appDataMeasure.issues.length),
+      toCategoryUsage('app_data', netAppDataBytes, appDataMeasure.issues.length),
       toCategoryUsage('local_models', localModelsMeasure.bytes, localModelsMeasure.issues.length),
-      toCategoryUsage(
-        'dependencies',
-        dependenciesMeasure.bytes,
-        dependenciesMeasure.issues.length + runtimeOther.issueCount
-      ),
+      toCategoryUsage('dependencies', dependenciesMeasure.bytes, dependenciesMeasure.issues.length),
       toCategoryUsage('cache_logs', cacheBytes, cacheIssueCount)
     ]
 
@@ -553,8 +633,11 @@ export class LocalStorageService {
       ...details.map((env) => resolvePathVariantsSafe(env.path)),
       ...workspaces.map((ws) => resolvePathVariantsSafe(ws.path))
     ]
+    const storageService = application.get('AgentWorkspaceStorageService')
     // Keep orphan scanning scoped to the Cherry-owned default root, never arbitrary user-selected dirs.
-    const orphanPaths = await scanOrphanWorktreeDirs(defaultWorktreesRoot, exclusions)
+    const orphanPaths = (await scanOrphanWorktreeDirs(defaultWorktreesRoot, exclusions)).filter(
+      (orphanPath) => !storageService.hasOverlappingReservation(orphanPath)
+    )
     const orphanDirectories: LocalStorageOrphanDirectory[] = await mapWithConcurrency(
       orphanPaths,
       ENV_INSPECT_CONCURRENCY,
@@ -584,31 +667,14 @@ export class LocalStorageService {
   private async inspectSingleEnvironment(
     env: AgentWorkspaceEnvironmentDetail
   ): Promise<LocalStorageManagedEnvironment> {
-    let pathStatus: 'exists' | 'missing' | 'inaccessible' = 'exists'
-    let sizeBytes: number | null = 0
-    let sizeCompleteness: LocalStorageCompleteness = 'complete'
+    const pathStatus = await inspectEnvironmentPathStatus(env.path)
+    let sizeBytes: number | null = pathStatus === 'missing' ? 0 : null
+    let sizeCompleteness: LocalStorageCompleteness = pathStatus === 'inaccessible' ? 'partial' : 'complete'
 
-    try {
-      const stats = await fs.lstat(env.path)
-      if (stats.isSymbolicLink() || !stats.isDirectory()) {
-        pathStatus = 'inaccessible'
-        sizeBytes = null
-        sizeCompleteness = 'partial'
-      } else {
-        const measure = await measurePaths([{ item: env.id, path: env.path }])
-        sizeCompleteness = measure.issues.length > 0 ? 'partial' : 'complete'
-        sizeBytes = sizeCompleteness === 'partial' && measure.bytes === 0 ? null : measure.bytes
-      }
-    } catch (error) {
-      if (isNodeError(error, 'ENOENT')) {
-        pathStatus = 'missing'
-        sizeBytes = 0
-        sizeCompleteness = 'complete'
-      } else {
-        pathStatus = 'inaccessible'
-        sizeBytes = null
-        sizeCompleteness = 'partial'
-      }
+    if (pathStatus === 'exists') {
+      const measure = await measurePaths([{ item: env.id, path: env.path }])
+      sizeCompleteness = measure.issues.length > 0 ? 'partial' : 'complete'
+      sizeBytes = sizeCompleteness === 'partial' && measure.bytes === 0 ? null : measure.bytes
     }
 
     const claimedByWorkspace = agentWorkspaceEnvironmentService.isClaimedByWorkspace(env.path)
@@ -673,6 +739,7 @@ export class LocalStorageService {
 
       for (const env of candidates) {
         try {
+          if ((await inspectEnvironmentPathStatus(env.path)) !== 'exists') continue
           const inspection = await workspaceEnvironmentService.inspectRelease(env.id)
           if (!inspection.available || inspection.inUse || inspection.risks.length > 0) continue
 
@@ -698,12 +765,21 @@ export class LocalStorageService {
     })
   }
 
-  sweepExpiredEnvironments(retentionDays: number, now = Date.now()): Promise<LocalStorageSweepExpiredResult> {
-    if (!Number.isFinite(retentionDays) || retentionDays <= 0) {
+  sweepExpiredEnvironments(
+    retentionDaysOrPolicy: number | (() => number),
+    now = Date.now()
+  ): Promise<LocalStorageSweepExpiredResult> {
+    const readRetentionDays =
+      typeof retentionDaysOrPolicy === 'function' ? retentionDaysOrPolicy : () => retentionDaysOrPolicy
+    const initialDays = readRetentionDays()
+    if (!Number.isFinite(initialDays) || initialDays <= 0) {
       return Promise.resolve({ releasedCount: 0, skippedCount: 0, failedCount: 0, freedBytes: 0 })
     }
     return this.cleanupMutex.runExclusive(async () => {
-      const cutoffMs = now - retentionDays * MS_PER_DAY
+      const liveDaysOnStart = readRetentionDays()
+      if (!Number.isFinite(liveDaysOnStart) || liveDaysOnStart <= 0) {
+        return { releasedCount: 0, skippedCount: 0, failedCount: 0, freedBytes: 0 }
+      }
       const candidates = agentWorkspaceEnvironmentService.listUnreferenced()
       let releasedCount = 0
       let skippedCount = 0
@@ -711,29 +787,29 @@ export class LocalStorageService {
       let freedBytes = 0
 
       for (const env of candidates) {
+        const liveDays = readRetentionDays()
+        if (!Number.isFinite(liveDays) || liveDays <= 0) break
+        const cutoffMs = now - liveDays * MS_PER_DAY
+
         const createdMs = Date.parse(env.createdAt)
         const updatedMs = Date.parse(env.updatedAt)
-        let lastActivityMs = Math.max(
+        const rowActivityMs = Math.max(
           Number.isFinite(createdMs) ? createdMs : 0,
           Number.isFinite(updatedMs) ? updatedMs : 0
         )
 
-        try {
-          const stats = await fs.lstat(env.path)
-          if (stats.isSymbolicLink() || !stats.isDirectory()) {
-            skippedCount += 1
-            continue
-          }
-          // Include directory mtime so local edits prevent releasing an otherwise old DB row.
-          lastActivityMs = Math.max(lastActivityMs, stats.mtimeMs)
-        } catch (error) {
-          if (!isNodeError(error, 'ENOENT')) {
-            skippedCount += 1
-            continue
-          }
+        if (rowActivityMs <= 0 || rowActivityMs > cutoffMs) {
+          skippedCount += 1
+          continue
         }
 
-        if (lastActivityMs <= 0 || lastActivityMs > cutoffMs) {
+        if ((await inspectEnvironmentPathStatus(env.path)) !== 'exists') {
+          skippedCount += 1
+          continue
+        }
+
+        // Recursively inspect nested entries so recently edited ignored files (e.g. `.env`) prevent auto-release.
+        if ((await hasRecentWorktreeActivity(env.path, cutoffMs)) !== 'idle') {
           skippedCount += 1
           continue
         }
@@ -741,6 +817,13 @@ export class LocalStorageService {
         try {
           const inspection = await workspaceEnvironmentService.inspectRelease(env.id)
           if (!inspection.available || inspection.inUse || inspection.risks.length > 0) {
+            skippedCount += 1
+            continue
+          }
+
+          const finalLiveDays = readRetentionDays()
+          if (!Number.isFinite(finalLiveDays) || finalLiveDays <= 0) break
+          if (rowActivityMs > now - finalLiveDays * MS_PER_DAY) {
             skippedCount += 1
             continue
           }
@@ -771,24 +854,37 @@ export class LocalStorageService {
     return this.cleanupMutex.runExclusive(async () => {
       const worktreesRoot = application.getPath('feature.plugins.user_assets.worktrees')
       const safeTarget = await assertRemovableManagedChild(worktreesRoot, targetPath, 'worktrees')
-      const targetVariants = resolvePathVariantsSafe(safeTarget)
-      if (!targetVariants.canonical) {
-        throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Cannot safely canonicalize target worktree path')
-      }
-
-      const activePaths = agentWorkspaceEnvironmentService.listActivePaths()
-      const workspacePaths = agentWorkspaceService.listStorageClaims().map((ws) => ws.path)
-      const protectedVariants = [...activePaths, ...workspacePaths].map((p) => resolvePathVariantsSafe(p))
-      if (overlapsAny(targetVariants, protectedVariants)) {
+      let releaseReservation: () => void
+      try {
+        releaseReservation = application.get('AgentWorkspaceStorageService').reserveEnvironmentPath(safeTarget)
+      } catch {
         throw new IpcError(
-          IpcErrorCode.VALIDATION_FAILED,
-          'Refusing to remove a tracked or workspace-claimed directory'
+          localStorageErrorCodes.TARGET_IN_USE,
+          'Target directory is currently in use by another operation'
         )
       }
+      try {
+        const targetVariants = resolvePathVariantsSafe(safeTarget)
+        if (!targetVariants.canonical) {
+          throw new IpcError(localStorageErrorCodes.UNSAFE_TARGET, 'Cannot safely canonicalize target worktree path')
+        }
 
-      await fs.rm(safeTarget, { recursive: true, force: false })
-      await pruneEmptyParents(path.dirname(safeTarget), worktreesRoot)
-      logger.info('Removed orphan worktree directory', { path: safeTarget })
+        const activePaths = agentWorkspaceEnvironmentService.listActivePaths()
+        const workspacePaths = agentWorkspaceService.listStorageClaims().map((ws) => ws.path)
+        const protectedVariants = [...activePaths, ...workspacePaths].map((p) => resolvePathVariantsSafe(p))
+        if (overlapsAny(targetVariants, protectedVariants)) {
+          throw new IpcError(
+            localStorageErrorCodes.TARGET_IN_USE,
+            'Refusing to remove a tracked or workspace-claimed directory'
+          )
+        }
+
+        await fs.rm(safeTarget, { recursive: true, force: false })
+        await pruneEmptyParents(path.dirname(safeTarget), worktreesRoot)
+        logger.info('Removed orphan worktree directory', { path: safeTarget })
+      } finally {
+        releaseReservation()
+      }
     })
   }
 
@@ -796,35 +892,45 @@ export class LocalStorageService {
     return this.cleanupMutex.runExclusive(async () => {
       const reposRoot = application.getPath('feature.plugins.user_assets.repos')
       const safeTarget = await assertRemovableManagedChild(reposRoot, targetPath, 'repos')
-      if (!(await hasGitMarker(safeTarget))) {
-        throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Target directory is not a Git repository')
+      let releaseReservation: () => void
+      try {
+        releaseReservation = application.get('AgentWorkspaceStorageService').reserveEnvironmentPath(safeTarget)
+      } catch {
+        throw new IpcError(localStorageErrorCodes.TARGET_IN_USE, 'Repository is currently in use by another operation')
       }
-      if (await hasActiveCloneLock(safeTarget)) {
-        throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Repository is currently being cloned')
-      }
+      try {
+        if (!(await hasGitMarker(safeTarget))) {
+          throw new IpcError(localStorageErrorCodes.UNSAFE_TARGET, 'Target directory is not a Git repository')
+        }
+        if (await hasActiveCloneLock(safeTarget)) {
+          throw new IpcError(localStorageErrorCodes.TARGET_IN_USE, 'Repository is currently being cloned')
+        }
 
-      const targetVariants = resolvePathVariantsSafe(safeTarget)
-      if (!targetVariants.canonical) {
-        throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Cannot safely canonicalize target repository path')
-      }
-      const workspaces = agentWorkspaceService.listStorageClaims()
-      const activeEnvs = agentWorkspaceEnvironmentService.listAllActiveWithDetails()
-      const protectedVariants = [
-        ...workspaces.map((ws) => ws.path),
-        ...activeEnvs.map((env) => env.path),
-        ...activeEnvs.map((env) => env.workspacePath).filter((p): p is string => Boolean(p))
-      ].map((p) => resolvePathVariantsSafe(p))
+        const targetVariants = resolvePathVariantsSafe(safeTarget)
+        if (!targetVariants.canonical) {
+          throw new IpcError(localStorageErrorCodes.UNSAFE_TARGET, 'Cannot safely canonicalize target repository path')
+        }
+        const workspaces = agentWorkspaceService.listStorageClaims()
+        const activeEnvs = agentWorkspaceEnvironmentService.listAllActiveWithDetails()
+        const envRepoRefs = await collectEnvOwnedRepoVariants(activeEnvs)
+        const protectedVariants = [
+          ...workspaces.map((ws) => resolvePathVariantsSafe(ws.path)),
+          ...envRepoRefs.flatMap(({ envPath, backingPaths }) => [envPath, ...backingPaths])
+        ]
 
-      if (overlapsAny(targetVariants, protectedVariants)) {
-        throw new IpcError(
-          IpcErrorCode.VALIDATION_FAILED,
-          'Refusing to remove a repository referenced by a workspace or active environment'
-        )
-      }
+        if (overlapsAny(targetVariants, protectedVariants)) {
+          throw new IpcError(
+            localStorageErrorCodes.TARGET_IN_USE,
+            'Refusing to remove a repository referenced by a workspace or active environment'
+          )
+        }
 
-      await fs.rm(safeTarget, { recursive: true, force: false })
-      await pruneEmptyParents(path.dirname(safeTarget), reposRoot)
-      logger.info('Removed unused cloned repository', { path: safeTarget })
+        await fs.rm(safeTarget, { recursive: true, force: false })
+        await pruneEmptyParents(path.dirname(safeTarget), reposRoot)
+        logger.info('Removed unused cloned repository', { path: safeTarget })
+      } finally {
+        releaseReservation()
+      }
     })
   }
 }

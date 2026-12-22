@@ -17,22 +17,34 @@ const SWEEP_INTERVAL_MS = 12 * 60 * 60 * 1000
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['PluginManagerService'])
 export class WorkspaceEnvironmentRetentionService extends BaseService {
+  private sweepGeneration = 0
+
   protected onReady(): void {
     void this.sweep()
     this.registerInterval(() => void this.sweep(), SWEEP_INTERVAL_MS)
     this.registerDisposable(
-      application
-        .get('PreferenceService')
-        .subscribeChange('data.local_storage.worktree_auto_release_days', () => void this.sweep())
+      application.get('PreferenceService').subscribeChange('data.local_storage.worktree_auto_release_days', () => {
+        this.sweepGeneration += 1
+        void this.sweep()
+      })
     )
   }
 
+  protected onDestroy(): void {
+    this.sweepGeneration += 1
+  }
+
   async sweep(): Promise<void> {
-    const retentionDays = application.get('PreferenceService').get('data.local_storage.worktree_auto_release_days')
+    const generation = ++this.sweepGeneration
+    const readPolicy = () =>
+      this.sweepGeneration !== generation
+        ? 0
+        : application.get('PreferenceService').get('data.local_storage.worktree_auto_release_days')
+    const retentionDays = readPolicy()
     if (!Number.isFinite(retentionDays) || retentionDays <= 0) return
 
     try {
-      const result = await localStorageService.sweepExpiredEnvironments(retentionDays)
+      const result = await localStorageService.sweepExpiredEnvironments(readPolicy)
       if (result.releasedCount > 0 || result.failedCount > 0) {
         logger.info('Completed scheduled worktree environment retention sweep', { retentionDays, ...result })
       }
