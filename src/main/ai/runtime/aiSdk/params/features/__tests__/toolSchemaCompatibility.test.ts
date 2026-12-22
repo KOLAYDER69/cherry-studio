@@ -2294,6 +2294,70 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(notification?.message).not.toContain('working_lookup')
     })
 
+    it('ignores $id and $ref data inside annotation keywords on recursive Gemini tools', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const schema = {
+        type: 'object',
+        properties: {
+          recursive: { $ref: '#/$defs/Node' },
+          payload: {
+            type: 'object',
+            default: { $id: 'http://[::1', $ref: '#/$defs/Node' },
+            examples: [{ nested: { $id: 'http://[::1', $ref: '#/$defs/Node' } }]
+          }
+        },
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      } as JSONSchema7
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: { recursive_lookup: tool({ inputSchema: jsonSchema(schema) }) }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['recursive_lookup'])
+      expect(mockNotificationService.publish).not.toHaveBeenCalled()
+    })
+
+    it('still omits a recursive Gemini tool when a malformed $id scopes a $ref in schema positions', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const schema = {
+        type: 'object',
+        properties: {
+          recursive: { $ref: '#/$defs/Node' },
+          nested: {
+            $id: 'http://[::1',
+            type: 'object',
+            patternProperties: { '^x-': { $ref: '#/$defs/Node' } }
+          }
+        },
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      } as JSONSchema7
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          broken_recursive: tool({ inputSchema: jsonSchema(schema) }),
+          working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { value: string } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+      const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(notification?.message).toContain('broken_recursive')
+    })
+
     it('omits a tool whose recursive property precedes a malformed nested resource id with a local reference', async () => {
       const { model, requests } = await captureGoogleTools()
       mockNotificationService.publish.mockClear()

@@ -533,17 +533,62 @@ function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget 
     }
     return false
   }
+  const SINGLE_SCHEMA_KEYS = [
+    'items',
+    'additionalItems',
+    'additionalProperties',
+    'contains',
+    'propertyNames',
+    'not',
+    'if',
+    'then',
+    'else',
+    'unevaluatedItems',
+    'unevaluatedProperties',
+    'contentSchema'
+  ] as const
+  const SCHEMA_ARRAY_KEYS = ['allOf', 'anyOf', 'oneOf', 'prefixItems'] as const
+  const SCHEMA_MAP_KEYS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'] as const
+
   const hasMalformedScopedRef = (node: unknown, malformedScope = false, seen = new WeakSet<object>()): boolean => {
     if (typeof node !== 'object' || node === null || seen.has(node)) return false
     seen.add(node)
     const record = node as Record<string, unknown>
     const nextMalformed = malformedScope || (node !== root && hasMalformedSchemaResourceId(record))
     if (nextMalformed && typeof record.$ref === 'string') return true
-    return Object.values(record).some((value) =>
-      Array.isArray(value)
-        ? value.some((item) => hasMalformedScopedRef(item, nextMalformed, seen))
-        : hasMalformedScopedRef(value, nextMalformed, seen)
-    )
+
+    for (const key of SINGLE_SCHEMA_KEYS) {
+      const value = record[key]
+      if (Array.isArray(value)) {
+        if (value.some((item) => hasMalformedScopedRef(item, nextMalformed, seen))) return true
+      } else if (hasMalformedScopedRef(value, nextMalformed, seen)) {
+        return true
+      }
+    }
+    for (const key of SCHEMA_ARRAY_KEYS) {
+      const value = record[key]
+      if (Array.isArray(value) && value.some((item) => hasMalformedScopedRef(item, nextMalformed, seen))) return true
+    }
+    for (const key of SCHEMA_MAP_KEYS) {
+      const value = record[key]
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+        if (Object.values(value).some((child) => hasMalformedScopedRef(child, nextMalformed, seen))) return true
+      }
+    }
+    const dependencies = record.dependencies
+    if (typeof dependencies === 'object' && dependencies !== null && !Array.isArray(dependencies)) {
+      for (const value of Object.values(dependencies)) {
+        if (
+          typeof value === 'object' &&
+          value !== null &&
+          !Array.isArray(value) &&
+          hasMalformedScopedRef(value, nextMalformed, seen)
+        ) {
+          return true
+        }
+      }
+    }
+    return false
   }
   const result = visit(root)
   // Valid scoped/external refs keep the SDK recursive fallback, but malformed ids scoping a $ref must still be omitted.
