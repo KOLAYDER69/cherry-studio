@@ -5386,7 +5386,6 @@
   "settings.data.local_storage.action.refresh": "Reîmprospătează",
   "settings.data.local_storage.action.release": "Eliberează",
   "settings.data.local_storage.action.remove": "Elimină",
-  "settings.data.local_storage.action.view_below": "Vezi mai jos",
   "settings.data.local_storage.auto_release.days": "După {{days}} zile",
   "settings.data.local_storage.auto_release.description": "Eliberează periodic worktree-urile nereferențiate fără modificări necomise sau netrimise după numărul de zile selectat.",
   "settings.data.local_storage.auto_release.label": "Eliberează automat worktree-urile inactive",

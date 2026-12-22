@@ -5386,7 +5386,6 @@
   "settings.data.local_storage.action.refresh": "Obnovit",
   "settings.data.local_storage.action.release": "Uvolnit",
   "settings.data.local_storage.action.remove": "Odebrat",
-  "settings.data.local_storage.action.view_below": "Zobrazit níže",
   "settings.data.local_storage.auto_release.days": "Po {{days}} dnech",
   "settings.data.local_storage.auto_release.description": "Po zvoleném počtu dní pravidelně uvolní neodkazované worktree bez neuložených nebo neodeslaných změn.",
   "settings.data.local_storage.auto_release.label": "Automaticky uvolňovat nečinné worktree",

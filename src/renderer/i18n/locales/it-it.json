@@ -5381,7 +5381,6 @@
   "settings.data.local_storage.action.refresh": "Aggiorna",
   "settings.data.local_storage.action.release": "Rilascia",
   "settings.data.local_storage.action.remove": "Rimuovi",
-  "settings.data.local_storage.action.view_below": "Vedi sotto",
   "settings.data.local_storage.auto_release.days": "Dopo {{days}} giorni",
   "settings.data.local_storage.auto_release.description": "Rilascia periodicamente i worktree non referenziati senza modifiche non sottoposte a commit o non inviate dopo il numero di giorni selezionato.",
   "settings.data.local_storage.auto_release.label": "Rilascia automaticamente i worktree inattivi",

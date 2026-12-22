@@ -5381,7 +5381,6 @@
   "settings.data.local_storage.action.refresh": "刷新",
   "settings.data.local_storage.action.release": "释放",
   "settings.data.local_storage.action.remove": "移除",
-  "settings.data.local_storage.action.view_below": "查看下方",
   "settings.data.local_storage.auto_release.days": "超过 {{days}} 天",
   "settings.data.local_storage.auto_release.description": "按设定天数定期自动释放无关联会话且无未提交或未推送改动的 Worktree，不会删除存在风险的改动。",
   "settings.data.local_storage.auto_release.label": "定期自动释放空闲 Worktree",

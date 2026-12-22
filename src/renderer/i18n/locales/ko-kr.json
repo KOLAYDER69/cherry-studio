@@ -5381,7 +5381,6 @@
   "settings.data.local_storage.action.refresh": "새로 고침",
   "settings.data.local_storage.action.release": "해제",
   "settings.data.local_storage.action.remove": "제거",
-  "settings.data.local_storage.action.view_below": "아래 보기",
   "settings.data.local_storage.auto_release.days": "{{days}}일 후",
   "settings.data.local_storage.auto_release.description": "지정한 일수가 지난, 참조되지 않으며 커밋 또는 푸시되지 않은 변경 사항이 없는 Worktree를 주기적으로 자동 해제합니다.",
   "settings.data.local_storage.auto_release.label": "유휴 Worktree 자동 해제",

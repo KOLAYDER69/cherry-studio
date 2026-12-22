@@ -5381,7 +5381,6 @@
   "settings.data.local_storage.action.refresh": "Refresh",
   "settings.data.local_storage.action.release": "Release",
   "settings.data.local_storage.action.remove": "Remove",
-  "settings.data.local_storage.action.view_below": "View below",
   "settings.data.local_storage.auto_release.days": "After {{days}} days",
   "settings.data.local_storage.auto_release.description": "Periodically release unreferenced worktrees with no uncommitted or unpushed changes after the selected number of days.",
   "settings.data.local_storage.auto_release.label": "Auto-release idle worktrees",

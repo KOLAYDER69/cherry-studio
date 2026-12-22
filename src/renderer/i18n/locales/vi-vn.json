@@ -5381,7 +5381,6 @@
   "settings.data.local_storage.action.refresh": "Làm mới",
   "settings.data.local_storage.action.release": "Giải phóng",
   "settings.data.local_storage.action.remove": "Gỡ bỏ",
-  "settings.data.local_storage.action.view_below": "Xem bên dưới",
   "settings.data.local_storage.auto_release.days": "Sau {{days}} ngày",
   "settings.data.local_storage.auto_release.description": "Định kỳ giải phóng các worktree không còn tham chiếu và không có thay đổi chưa commit hoặc chưa push sau số ngày đã chọn.",
   "settings.data.local_storage.auto_release.label": "Tự động giải phóng worktree nhàn rỗi",

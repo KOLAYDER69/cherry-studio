@@ -5381,7 +5381,6 @@
   "settings.data.local_storage.action.refresh": "更新",
   "settings.data.local_storage.action.release": "解放",
   "settings.data.local_storage.action.remove": "削除",
-  "settings.data.local_storage.action.view_below": "下を表示",
   "settings.data.local_storage.auto_release.days": "{{days}} 日後",
   "settings.data.local_storage.auto_release.description": "指定した日数が経過した、参照されておらず未コミット・未プッシュの変更がない Worktree を定期的に自動解放します。",
   "settings.data.local_storage.auto_release.label": "未使用の Worktree を自動解放",

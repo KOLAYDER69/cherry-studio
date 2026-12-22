@@ -5381,7 +5381,6 @@
   "settings.data.local_storage.action.refresh": "รีเฟรช",
   "settings.data.local_storage.action.release": "ปลดปล่อย",
   "settings.data.local_storage.action.remove": "นำออก",
-  "settings.data.local_storage.action.view_below": "ดูด้านล่าง",
   "settings.data.local_storage.auto_release.days": "หลังจาก {{days}} วัน",
   "settings.data.local_storage.auto_release.description": "ปล่อย worktree ที่ไม่มีการอ้างอิงและไม่มีการเปลี่ยนแปลงที่ยังไม่ commit หรือ push โดยอัตโนมัติตามจำนวนวันที่เลือก",
   "settings.data.local_storage.auto_release.label": "ปล่อย worktree ที่ไม่ได้ใช้งานอัตโนมัติ",

@@ -161,7 +161,11 @@ vi.mock('../ClearCachePopup', () => ({
 vi.mock('@renderer/components/SettingsPrimitives', () => ({
   SettingDivider: () => <hr />,
   SettingGroup: ({ children, id }: { children: React.ReactNode; id?: string }) => <section id={id}>{children}</section>,
-  SettingRow: ({ children, id }: { children: React.ReactNode; id?: string }) => <div id={id}>{children}</div>,
+  SettingRow: ({ children, id, onClick }: { children: React.ReactNode; id?: string; onClick?: () => void }) => (
+    <div id={id} onClick={onClick}>
+      {children}
+    </div>
+  ),
   SettingRowTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SettingsPageHeader: ({ title }: { title: React.ReactNode }) => <h1>{title}</h1>,
   SettingTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
@@ -308,8 +312,12 @@ describe('LocalStorageSettings', () => {
     })
   })
 
-  it('renders overview, keeps active environment release disabled, and filters environments', async () => {
+  it('renders overview by default, navigates to the worktrees sub-page, filters environments, and returns', async () => {
     render(<LocalStorageSettings />)
+    await waitFor(() => expect(screen.getByText('settings.data.local_storage.overview.worktrees')).toBeInTheDocument())
+    expect(screen.queryByText('feat/live')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('settings.data.local_storage.overview.worktrees'))
     await waitFor(() => expect(screen.getByText('feat/live')).toBeInTheDocument())
 
     const activeRow = screen.getByTestId('local-storage-env-env-active')
@@ -318,10 +326,14 @@ describe('LocalStorageSettings', () => {
     fireEvent.click(screen.getByRole('radio', { name: /settings\.data\.local_storage\.filter\.orphan/ }))
     expect(screen.queryByText('feat/live')).not.toBeInTheDocument()
     expect(screen.getByText('orphan-dir')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    await waitFor(() => expect(screen.getByText('settings.data.local_storage.overview.cache_logs')).toBeInTheDocument())
+    expect(screen.queryByText('orphan-dir')).not.toBeInTheDocument()
   })
 
   it('runs clean safe batch action through IPC', async () => {
-    render(<LocalStorageSettings />)
+    render(<LocalStorageSettings view="worktrees" />)
     await waitFor(() => expect(screen.getByText('feat/safe')).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: /settings\.data\.local_storage\.action\.clean_safe/ }))
@@ -329,7 +341,7 @@ describe('LocalStorageSettings', () => {
   })
 
   it('opens release modal for risky environment and force releases after confirmation', async () => {
-    render(<LocalStorageSettings />)
+    render(<LocalStorageSettings view="worktrees" />)
     await waitFor(() => expect(screen.getByText('feat/risky')).toBeInTheDocument())
 
     const riskyRow = screen.getByTestId('local-storage-env-env-risky')
@@ -378,13 +390,13 @@ describe('LocalStorageSettings', () => {
       return Promise.resolve(undefined)
     })
 
-    render(<LocalStorageSettings />)
+    render(<LocalStorageSettings view="worktrees" />)
     await waitFor(() => expect(screen.getByText('settings.section.worktree')).toBeInTheDocument())
     expect(screen.getByText('settings.worktree.root_dir.label')).toBeInTheDocument()
   })
 
   it('renders auto-release retention select and updates preference value', async () => {
-    render(<LocalStorageSettings />)
+    render(<LocalStorageSettings view="worktrees" />)
     await waitFor(() => expect(screen.getByText('feat/safe')).toBeInTheDocument())
 
     const select = screen.getByLabelText('settings.data.local_storage.auto_release.label')

@@ -5453,7 +5453,6 @@
   "settings.data.local_storage.action.refresh": "Обновить",
   "settings.data.local_storage.action.release": "Освободить",
   "settings.data.local_storage.action.remove": "Удалить",
-  "settings.data.local_storage.action.view_below": "Показать ниже",
   "settings.data.local_storage.auto_release.days": "Через {{days}} дн.",
   "settings.data.local_storage.auto_release.description": "Периодически освобождает несвязанные worktree без незафиксированных или неотправленных изменений по истечении выбранного числа дней.",
   "settings.data.local_storage.auto_release.label": "Автоматически освобождать неиспользуемые worktree",

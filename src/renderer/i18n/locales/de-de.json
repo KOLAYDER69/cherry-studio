@@ -5381,7 +5381,6 @@
   "settings.data.local_storage.action.refresh": "Aktualisieren",
   "settings.data.local_storage.action.release": "Freigeben",
   "settings.data.local_storage.action.remove": "Entfernen",
-  "settings.data.local_storage.action.view_below": "Unten anzeigen",
   "settings.data.local_storage.auto_release.days": "Nach {{days}} Tagen",
   "settings.data.local_storage.auto_release.description": "Gibt nicht referenzierte Worktrees ohne nicht committete oder nicht gepushte Änderungen nach der gewählten Anzahl von Tagen regelmäßig frei.",
   "settings.data.local_storage.auto_release.label": "Inaktive Worktrees automatisch freigeben",

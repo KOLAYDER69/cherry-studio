@@ -1,7 +1,9 @@
 import { useNavigate } from '@tanstack/react-router'
 import {
   AlertTriangle,
+  ArrowLeft,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
   Folder,
@@ -21,6 +23,7 @@ import {
   Badge,
   Button,
   EmptyState,
+  HelpTooltip,
   SearchInput,
   Skeleton,
   ToggleGroup,
@@ -41,7 +44,7 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
-import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import {
   uiPluginRegistry,
   usePluginNamespaceTranslation,
@@ -59,6 +62,8 @@ import {
   type LocalStorageOverview
 } from '@shared/types/localStorage'
 
+import { useSettingsSearchKeyboard } from '../../settingsSearch/store'
+import type { LocalStorageSubview } from '../dataPanels'
 import { DataSettingsSelect } from '../DataSettingsSelect'
 import { dataSettingsFirstGroupClassName } from '../dataSettingsStyles'
 import { useClearCacheAction } from '../useClearCacheAction'
@@ -174,10 +179,47 @@ function StatusBadge({ status }: { readonly status: LocalStorageManagedEnvironme
   }
 }
 
-export const LocalStorageSettings: React.FC = () => {
+interface LocalStorageSettingsProps {
+  readonly view?: LocalStorageSubview
+  readonly onViewChange?: (view: LocalStorageSubview | undefined) => void
+}
+
+const WORKTREE_SUBVIEW_FOCUS_IDS = new Set([
+  'setting-data-local-storage-worktrees',
+  'setting-data-local-storage-auto-release',
+  'setting-data-local-storage-worktree-settings'
+])
+
+const OVERVIEW_FOCUS_IDS = new Set([
+  'setting-data-local-storage-overview',
+  'setting-data-local-storage-repos',
+  'setting-data-local-storage-clear-cache'
+])
+
+export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view, onViewChange }) => {
   const { t } = useTranslation()
   const { theme } = useTheme()
   const navigate = useNavigate()
+  const { pendingFocusId } = useSettingsSearchKeyboard()
+  const [uncontrolledView, setUncontrolledView] = useState<LocalStorageSubview | undefined>(view)
+  const activeView = onViewChange ? view : uncontrolledView
+  const setActiveView = useCallback(
+    (next: LocalStorageSubview | undefined) => {
+      if (onViewChange) onViewChange(next)
+      else setUncontrolledView(next)
+    },
+    [onViewChange]
+  )
+
+  useEffect(() => {
+    if (!pendingFocusId) return
+    if (WORKTREE_SUBVIEW_FOCUS_IDS.has(pendingFocusId)) {
+      setActiveView('worktrees')
+    } else if (OVERVIEW_FOCUS_IDS.has(pendingFocusId)) {
+      setActiveView(undefined)
+    }
+  }, [pendingFocusId, setActiveView])
+
   const pluginSnapshot = useUiPluginRegistrySnapshot(uiPluginRegistry)
   const settingsSlotEntries = useMemo(() => {
     void pluginSnapshot.version
@@ -390,10 +432,6 @@ export const LocalStorageSettings: React.FC = () => {
 
   const overviewActionsClassName = 'flex shrink-0 items-center justify-end gap-1.5 @lg/settings:w-48'
 
-  const scrollToWorktrees = () => {
-    document.getElementById('setting-data-local-storage-worktrees')?.scrollIntoView({ behavior: 'smooth' })
-  }
-
   const filterTabs: Array<{ id: EnvironmentFilter; label: string; count: number }> = [
     { id: 'all', label: t('common.all'), count: counts.all },
     { id: 'pending', label: t('settings.data.local_storage.filter.pending'), count: counts.pending },
@@ -579,546 +617,590 @@ export const LocalStorageSettings: React.FC = () => {
 
   return (
     <>
-      <SettingsPageHeader
-        title={t('settings.data.local_storage.title')}
-        help={t('settings.data.local_storage.help')}
-        className="mb-5"
-      />
-
-      {/* Group 1: Storage Overview */}
-      <SettingGroup
-        id="setting-data-local-storage-overview"
-        theme={theme}
-        variant="plain"
-        className={cn(dataSettingsFirstGroupClassName, 'scroll-mt-6')}>
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-          <div className="flex items-center gap-1">
-            <SettingTitle role="heading" aria-level={2}>
-              {t('settings.data.local_storage.overview.title')}
-            </SettingTitle>
-            <Tooltip content={t('settings.data.local_storage.action.refresh')} asChild>
+      {activeView === 'worktrees' ? (
+        <>
+          <div className="mb-5 flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 @2xl/settings:mb-6">
+            <div className="flex min-w-0 items-center gap-1.5">
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="size-7 text-muted-foreground hover:text-foreground"
-                aria-label={t('settings.data.local_storage.overview.refresh_aria')}
-                onClick={() => void refreshOverview()}
-                disabled={loadingOverview}>
-                <RefreshCw className={cn('size-3.5', loadingOverview && 'animate-spin')} />
+                className="-ml-1.5 size-8 shrink-0 text-muted-foreground hover:text-foreground"
+                aria-label={t('common.back')}
+                title={t('common.back')}
+                onClick={() => setActiveView(undefined)}>
+                <ArrowLeft className="size-4" />
               </Button>
-            </Tooltip>
-          </div>
-          {overview && (
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {overview.disk.freeBytes !== null
-                ? t('settings.data.local_storage.overview.summary_with_free', {
-                    total: formatBytes(overview.totalBytes, overview.completeness, unavailableText),
-                    free: formatFileSize(overview.disk.freeBytes)
-                  })
-                : t('settings.data.local_storage.overview.summary', {
-                    total: formatBytes(overview.totalBytes, overview.completeness, unavailableText)
-                  })}
-            </span>
-          )}
-        </div>
-        <SettingDivider className={settingsFlatDividerClassName} />
-
-        {/* Capacity Bar */}
-        <div className="py-2.5">
-          {loadingOverview && !overview ? (
-            <Skeleton className="h-2.5 w-full rounded-full" />
-          ) : (
-            <div className="flex h-2.5 w-full gap-1 overflow-hidden rounded-full bg-muted/60">
-              {totalBytes > 0 &&
-                BAR_ORDER.map((key) => {
-                  const bytes = categoryMap.get(key)?.bytes ?? 0
-                  if (bytes <= 0) return null
-                  const dimmed = hoveredCategory !== null && hoveredCategory !== key
-                  return (
-                    <div
-                      key={key}
-                      onMouseEnter={() => setHoveredCategory(key)}
-                      onMouseLeave={() => setHoveredCategory(null)}
-                      className={cn(
-                        'h-full min-w-1.5 rounded-full transition-all duration-200',
-                        CATEGORY_COLORS[key],
-                        dimmed && 'opacity-25'
-                      )}
-                      style={{ flexGrow: bytes }}
-                      title={`${t(CATEGORY_LABEL_KEYS[key])}: ${formatFileSize(bytes)}`}
-                    />
-                  )
-                })}
-            </div>
-          )}
-        </div>
-        <SettingDivider className={settingsFlatDividerClassName} />
-
-        {/* Worktrees row */}
-        <SettingRow
-          className={overviewRowClassName('worktrees')}
-          onMouseEnter={() => setHoveredCategory('worktrees')}
-          onMouseLeave={() => setHoveredCategory(null)}>
-          <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
-            <SettingRowTitle className="shrink-0 gap-2">
-              <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.worktrees)} />
-              <span>{t('settings.data.local_storage.overview.worktrees')}</span>
-            </SettingRowTitle>
-            {snapshot && (
-              <span className="truncate text-xs tabular-nums text-muted-foreground">
-                {t('settings.data.local_storage.overview.worktree_counts', {
-                  total: counts.all,
-                  pending: counts.pending
-                })}
-              </span>
-            )}
-          </div>
-          <div className="ml-auto flex shrink-0 items-center gap-3">
-            {renderCategoryMetric('worktrees')}
-            <div className={overviewActionsClassName}>
-              <Button type="button" variant="outline" size="sm" className="h-8" onClick={scrollToWorktrees}>
-                {t('settings.data.local_storage.action.view_below')}
-              </Button>
-            </div>
-          </div>
-        </SettingRow>
-        <SettingDivider className={settingsFlatDividerClassName} />
-
-        {/* Cloned Repos row + expandable list */}
-        <div
-          id="setting-data-local-storage-repos"
-          className="scroll-mt-6"
-          onMouseEnter={() => setHoveredCategory('repos')}
-          onMouseLeave={() => setHoveredCategory(null)}>
-          <SettingRow className={overviewRowClassName('repos')}>
-            <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
-              <SettingRowTitle className="shrink-0 gap-2">
-                <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.repos)} />
-                <span>{t('settings.data.local_storage.repos.title')}</span>
-              </SettingRowTitle>
-              {overview && (
-                <span className="truncate text-xs tabular-nums text-muted-foreground">
-                  {t('settings.data.local_storage.overview.repo_count', { count: overview.clonedRepos.length })}
-                </span>
-              )}
-              {overview?.paths.reposRoot && (
-                <span
-                  className="hidden truncate font-mono text-xs text-muted-foreground @xl/settings:inline"
-                  title={overview.paths.reposRoot}>
-                  {shortenHome(overview.paths.reposRoot, homePath)}
-                </span>
-              )}
-            </div>
-            <div className="ml-auto flex shrink-0 items-center gap-3">
-              {renderCategoryMetric('repos')}
-              <div className={overviewActionsClassName}>
-                <Tooltip content={t('common.open')} asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-8 text-muted-foreground hover:text-foreground"
-                    aria-label={t('common.open')}
-                    disabled={!overview?.paths.reposRoot}
-                    onClick={() => handleOpenPath(overview?.paths.reposRoot)}>
-                    <FolderOpen className="size-4" />
-                  </Button>
-                </Tooltip>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1"
-                  onClick={() => setReposExpanded((prev) => !prev)}>
-                  <span>
-                    {t(
-                      reposExpanded
-                        ? 'settings.data.local_storage.action.collapse'
-                        : 'settings.data.local_storage.action.manage'
-                    )}
-                  </span>
-                  {reposExpanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-                </Button>
-              </div>
-            </div>
-          </SettingRow>
-
-          {reposExpanded && (
-            <div className="my-2 rounded-lg border border-border-subtle bg-muted/25 px-3.5 py-1">
-              {!overview || overview.clonedRepos.length === 0 ? (
-                <div className="py-3 text-center text-xs text-muted-foreground">
-                  {t('settings.data.local_storage.repos.empty')}
-                </div>
-              ) : (
-                overview.clonedRepos.map((repo, index) => (
-                  <div key={repo.path}>
-                    <div className="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-[13px] font-medium text-foreground">{repo.displayPath}</span>
-                          {repo.inUse ? (
-                            <Badge variant="secondary" className="px-1.5 py-0 text-xs font-normal">
-                              {repo.hasActiveCloneLock
-                                ? t('settings.data.local_storage.repos.cloning')
-                                : t('settings.data.local_storage.repos.in_use')}
-                            </Badge>
-                          ) : (
-                            <Badge
-                              variant="outline"
-                              className="border-success-border bg-success-subtle px-1.5 py-0 text-xs font-normal text-success">
-                              {t('settings.data.local_storage.repos.unused')}
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="truncate font-mono text-xs text-muted-foreground" title={repo.path}>
-                          {shortenHome(repo.path, homePath)}
-                        </div>
-                      </div>
-                      <div className="ml-auto flex shrink-0 items-center gap-1">
-                        <span className="mr-1.5 text-xs tabular-nums text-muted-foreground">
-                          {formatBytes(repo.sizeBytes, repo.sizeCompleteness, unavailableText)}
-                        </span>
-                        <Tooltip content={t('common.open')} asChild>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            className="size-8 text-muted-foreground hover:text-foreground"
-                            aria-label={t('common.open')}
-                            onClick={() => handleOpenPath(repo.path)}>
-                            <FolderOpen className="size-4" />
-                          </Button>
-                        </Tooltip>
-                        <Tooltip content={t('settings.data.local_storage.action.remove')} asChild>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            className="size-8 text-muted-foreground hover:text-destructive focus-visible:text-destructive"
-                            aria-label={t('settings.data.local_storage.action.remove')}
-                            disabled={repo.inUse}
-                            onClick={() => openReleaseModal({ kind: 'repo', repo })}>
-                            <Trash2 className="size-4" />
-                          </Button>
-                        </Tooltip>
-                      </div>
-                    </div>
-                    {index < overview.clonedRepos.length - 1 && <SettingDivider className="my-1 bg-border/60" />}
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </div>
-        <SettingDivider className={settingsFlatDividerClassName} />
-
-        {/* App data row */}
-        <SettingRow
-          className={overviewRowClassName('app_data')}
-          onMouseEnter={() => setHoveredCategory('app_data')}
-          onMouseLeave={() => setHoveredCategory(null)}>
-          <SettingRowTitle className="gap-2">
-            <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.app_data)} />
-            <span>{t('settings.data.local_storage.overview.app_data')}</span>
-          </SettingRowTitle>
-          <div className="ml-auto flex shrink-0 items-center gap-3">
-            {renderCategoryMetric('app_data')}
-            <div className={overviewActionsClassName}>
-              <Tooltip content={t('common.open')} asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-8 text-muted-foreground hover:text-foreground"
-                  aria-label={t('common.open')}
-                  disabled={!overview?.paths.appDataPath}
-                  onClick={() => handleOpenPath(overview?.paths.appDataPath)}>
-                  <FolderOpen className="size-4" />
-                </Button>
-              </Tooltip>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8"
-                onClick={() => void navigate({ to: '/settings/data', search: { panel: 'data' }, replace: true })}>
-                {t('settings.data.data.title')}
-              </Button>
-            </div>
-          </div>
-        </SettingRow>
-        <SettingDivider className={settingsFlatDividerClassName} />
-
-        {/* Models & Dependencies row */}
-        <SettingRow
-          className={overviewRowClassName('models_dependencies')}
-          onMouseEnter={() => setHoveredCategory('models_dependencies')}
-          onMouseLeave={() => setHoveredCategory(null)}>
-          <SettingRowTitle className="gap-2">
-            <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.models_dependencies)} />
-            <span>{t('settings.data.local_storage.overview.models_dependencies')}</span>
-          </SettingRowTitle>
-          <div className="ml-auto flex shrink-0 items-center gap-3">
-            {renderCategoryMetric('models_dependencies')}
-            <div className={overviewActionsClassName}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8"
-                onClick={() => void navigate({ to: '/settings/local-models' })}>
-                {t('settings.dependencies.localModels.title')}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8"
-                onClick={() => void navigate({ to: '/settings/dependencies' })}>
-                {t('settings.dependencies.title')}
-              </Button>
-            </div>
-          </div>
-        </SettingRow>
-        <SettingDivider className={settingsFlatDividerClassName} />
-
-        {/* Cache & Logs row */}
-        <SettingRow
-          id="setting-data-local-storage-clear-cache"
-          className={cn(overviewRowClassName('cache_logs'), 'scroll-mt-6')}
-          onMouseEnter={() => setHoveredCategory('cache_logs')}
-          onMouseLeave={() => setHoveredCategory(null)}>
-          <SettingRowTitle className="gap-2">
-            <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.cache_logs)} />
-            <span>{t('settings.data.local_storage.overview.cache_logs')}</span>
-          </SettingRowTitle>
-          <div className="ml-auto flex shrink-0 items-center gap-3">
-            {renderCategoryMetric('cache_logs')}
-            <div className={overviewActionsClassName}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8"
-                loading={clearingCache}
-                onClick={handleClearCache}>
-                {t('common.clear')}
-              </Button>
-            </div>
-          </div>
-        </SettingRow>
-        <SettingDivider className={settingsFlatDividerClassName} />
-      </SettingGroup>
-
-      {/* Group 2: Managed Worktree Environments */}
-      <SettingGroup
-        id="setting-data-local-storage-worktrees"
-        theme={theme}
-        variant="plain"
-        className={cn(settingsFlatGroupClassName, 'scroll-mt-6')}>
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-          <div className="flex items-center gap-1">
-            <SettingTitle role="heading" aria-level={2}>
-              {t('settings.data.local_storage.worktrees.title')}
-            </SettingTitle>
-            <Tooltip content={t('settings.data.local_storage.action.refresh')} asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 text-muted-foreground hover:text-foreground"
-                aria-label={t('settings.data.local_storage.worktrees.refresh_aria')}
-                onClick={() => void refreshEnvironments()}
-                disabled={loadingEnvs}>
-                <RefreshCw className={cn('size-3.5', loadingEnvs && 'animate-spin')} />
-              </Button>
-            </Tooltip>
-          </div>
-
-          {worktreesRoot && (
-            <div className="flex min-w-0 items-center gap-1">
-              <button
-                type="button"
-                className="min-w-0 cursor-pointer truncate rounded-sm font-mono text-xs text-muted-foreground hover:text-foreground"
-                title={worktreesRoot}
-                onClick={() => handleOpenPath(worktreesRoot)}>
-                {shortenHome(worktreesRoot, homePath)}
-              </button>
-              <Tooltip content={t('settings.data.local_storage.action.copy_path')} asChild>
+              <h1 className="truncate text-xl leading-7 font-semibold tracking-tight text-foreground">
+                {t('settings.data.local_storage.worktrees.title')}
+              </h1>
+              <HelpTooltip content={t('settings.data.local_storage.help')} />
+              <Tooltip content={t('settings.data.local_storage.action.refresh')} asChild>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
                   className="size-7 text-muted-foreground hover:text-foreground"
-                  aria-label={t('settings.data.local_storage.action.copy_path')}
-                  onClick={() => void handleCopyPath(worktreesRoot)}>
-                  <Copy className="size-3.5" />
+                  aria-label={t('settings.data.local_storage.worktrees.refresh_aria')}
+                  onClick={() => void refreshEnvironments()}
+                  disabled={loadingEnvs}>
+                  <RefreshCw className={cn('size-3.5', loadingEnvs && 'animate-spin')} />
                 </Button>
               </Tooltip>
             </div>
-          )}
-        </div>
-        <SettingDivider className={settingsFlatDividerClassName} />
 
-        <SettingRow id="setting-data-local-storage-auto-release" className="scroll-mt-6">
-          <div className="min-w-0 flex-1 space-y-0.5 pr-4">
-            <SettingRowTitle>{t('settings.data.local_storage.auto_release.label')}</SettingRowTitle>
-            <p className="text-xs leading-5 text-muted-foreground">
-              {t('settings.data.local_storage.auto_release.description')}
-            </p>
-          </div>
-          <DataSettingsSelect
-            label={t('settings.data.local_storage.auto_release.label')}
-            value={worktreeAutoReleaseDays}
-            onChange={(value) => void setWorktreeAutoReleaseDays(value)}
-            options={WORKTREE_AUTO_RELEASE_DAYS.map((days) => ({
-              value: days,
-              label:
-                days === 0
-                  ? t('settings.data.local_storage.auto_release.off')
-                  : t('settings.data.local_storage.auto_release.days', { days })
-            }))}
-          />
-        </SettingRow>
-        <SettingDivider className={settingsFlatDividerClassName} />
-
-        {/* Single Toolbar Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 py-1">
-          <ToggleGroup
-            type="single"
-            size="sm"
-            className="min-w-0 shrink-0"
-            aria-label={t('settings.data.local_storage.filter.label')}
-            value={filter}
-            onValueChange={(value) => {
-              if (value) setFilter(value as EnvironmentFilter)
-            }}>
-            {filterTabs.map((tab) => (
-              <ToggleGroupItem key={tab.id} value={tab.id} className="h-8 gap-1.5 whitespace-nowrap px-2.5 text-xs">
-                <span>{tab.label}</span>
-                <span className="tabular-nums text-muted-foreground/80">{tab.count}</span>
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            <SearchInput
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              onClear={() => setSearch('')}
-              clearLabel={t('common.clear')}
-              placeholder={t('settings.data.local_storage.search_placeholder')}
-              containerClassName="h-8 w-44 @xl/settings:w-48"
-              className="text-xs"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 shrink-0 whitespace-nowrap"
-              disabled={cleaningSafe || counts.safe === 0}
-              loading={cleaningSafe}
-              onClick={() => void handleCleanSafe()}>
-              <Trash2 className="size-3.5" />
-              {t('settings.data.local_storage.action.clean_safe', { count: counts.safe })}
-            </Button>
-          </div>
-        </div>
-        <SettingDivider className={settingsFlatDividerClassName} />
-
-        {loadingEnvs && !snapshot ? (
-          <div className="space-y-3 py-4">
-            {[0, 1, 2].map((index) => (
-              <div key={index} className="flex items-center justify-between gap-4 py-1.5">
-                <div className="min-w-0 flex-1 space-y-2">
-                  <Skeleton className="h-4 w-56 rounded" />
-                  <Skeleton className="h-3 w-80 max-w-full rounded" />
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Skeleton className="h-4 w-14 rounded" />
-                  <Skeleton className="h-8 w-16 rounded-md" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : groupedEnvs.length === 0 && filteredOrphans.length === 0 ? (
-          <EmptyState
-            compact
-            title={t('settings.data.local_storage.worktrees.empty_title')}
-            description={
-              counts.all === 0
-                ? t('settings.data.local_storage.worktrees.empty_all')
-                : t('settings.data.local_storage.worktrees.empty_filtered')
-            }
-          />
-        ) : (
-          <div className="pt-2">
-            {groupedEnvs.map(([groupLabel, items]) => {
-              const groupBytes = items.reduce((sum, env) => sum + (env.sizeBytes ?? 0), 0)
-              return (
-                <div key={groupLabel} className="mt-5 first:mt-1.5">
-                  <div className="flex items-center justify-between gap-2 pb-1">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate text-xs font-medium text-foreground">{groupLabel}</span>
-                      <span className="rounded bg-muted/70 px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
-                        {items.length}
-                      </span>
-                    </div>
-                    <span className="text-xs tabular-nums text-muted-foreground">{formatFileSize(groupBytes)}</span>
-                  </div>
-                  <SettingDivider className="my-1.5 bg-border/60" />
-                  {items.map((env) => (
-                    <div key={env.id}>
-                      {renderManagedRow(env)}
-                      <SettingDivider className="my-1.5 bg-border/60" />
-                    </div>
-                  ))}
-                </div>
-              )
-            })}
-
-            {filteredOrphans.length > 0 && (
-              <div className="mt-5 first:mt-1.5">
-                <div className="flex items-center justify-between gap-2 pb-1">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {t('settings.data.local_storage.worktrees.orphan_group')}
-                    </span>
-                    <span className="rounded bg-muted/70 px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
-                      {filteredOrphans.length}
-                    </span>
-                  </div>
-                  <span className="text-xs tabular-nums text-muted-foreground">
-                    {formatFileSize(filteredOrphans.reduce((sum, dir) => sum + (dir.sizeBytes ?? 0), 0))}
-                  </span>
-                </div>
-                <SettingDivider className="my-1.5 bg-border/60" />
-                {filteredOrphans.map((dir) => (
-                  <div key={dir.path}>
-                    {renderOrphanRow(dir)}
-                    <SettingDivider className="my-1.5 bg-border/60" />
-                  </div>
-                ))}
+            {worktreesRoot && (
+              <div className="flex min-w-0 items-center gap-1">
+                <button
+                  type="button"
+                  className="min-w-0 cursor-pointer truncate rounded-sm font-mono text-xs text-muted-foreground hover:text-foreground"
+                  title={worktreesRoot}
+                  onClick={() => handleOpenPath(worktreesRoot)}>
+                  {shortenHome(worktreesRoot, homePath)}
+                </button>
+                <Tooltip content={t('settings.data.local_storage.action.copy_path')} asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-7 text-muted-foreground hover:text-foreground"
+                    aria-label={t('settings.data.local_storage.action.copy_path')}
+                    onClick={() => void handleCopyPath(worktreesRoot)}>
+                    <Copy className="size-3.5" />
+                  </Button>
+                </Tooltip>
               </div>
             )}
           </div>
-        )}
-      </SettingGroup>
 
-      {settingsSlotEntries.map((entry, index) => (
-        <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
-          <PluginSchemaSettingsSection
-            id={index === 0 ? 'setting-data-local-storage-worktree-settings' : undefined}
-            pluginId={entry.pluginId}
-            titleKey={entry.contribution.titleKey}
-            schema={entry.contribution.schema}
-            onSettingSaved={() => refreshAll()}
+          <SettingGroup
+            id="setting-data-local-storage-worktrees"
+            theme={theme}
+            variant="plain"
+            className={cn(dataSettingsFirstGroupClassName, 'scroll-mt-6')}>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
+            <SettingRow id="setting-data-local-storage-auto-release" className="scroll-mt-6">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-4">
+                <SettingRowTitle>{t('settings.data.local_storage.auto_release.label')}</SettingRowTitle>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {t('settings.data.local_storage.auto_release.description')}
+                </p>
+              </div>
+              <DataSettingsSelect
+                label={t('settings.data.local_storage.auto_release.label')}
+                value={worktreeAutoReleaseDays}
+                onChange={(value) => void setWorktreeAutoReleaseDays(value)}
+                options={WORKTREE_AUTO_RELEASE_DAYS.map((days) => ({
+                  value: days,
+                  label:
+                    days === 0
+                      ? t('settings.data.local_storage.auto_release.off')
+                      : t('settings.data.local_storage.auto_release.days', { days })
+                }))}
+              />
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
+            {/* Single Toolbar Row */}
+            <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+              <ToggleGroup
+                type="single"
+                size="sm"
+                className="min-w-0 shrink-0"
+                aria-label={t('settings.data.local_storage.filter.label')}
+                value={filter}
+                onValueChange={(value) => {
+                  if (value) setFilter(value as EnvironmentFilter)
+                }}>
+                {filterTabs.map((tab) => (
+                  <ToggleGroupItem key={tab.id} value={tab.id} className="h-8 gap-1.5 whitespace-nowrap px-2.5 text-xs">
+                    <span>{tab.label}</span>
+                    <span className="tabular-nums text-muted-foreground/80">{tab.count}</span>
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                <SearchInput
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  onClear={() => setSearch('')}
+                  clearLabel={t('common.clear')}
+                  placeholder={t('settings.data.local_storage.search_placeholder')}
+                  containerClassName="h-8 w-44 @xl/settings:w-48"
+                  className="text-xs"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 shrink-0 whitespace-nowrap"
+                  disabled={cleaningSafe || counts.safe === 0}
+                  loading={cleaningSafe}
+                  onClick={() => void handleCleanSafe()}>
+                  <Trash2 className="size-3.5" />
+                  {t('settings.data.local_storage.action.clean_safe', { count: counts.safe })}
+                </Button>
+              </div>
+            </div>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
+            {loadingEnvs && !snapshot ? (
+              <div className="space-y-3 py-4">
+                {[0, 1, 2].map((index) => (
+                  <div key={index} className="flex items-center justify-between gap-4 py-1.5">
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <Skeleton className="h-4 w-56 rounded" />
+                      <Skeleton className="h-3 w-80 max-w-full rounded" />
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Skeleton className="h-4 w-14 rounded" />
+                      <Skeleton className="h-8 w-16 rounded-md" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : groupedEnvs.length === 0 && filteredOrphans.length === 0 ? (
+              <EmptyState
+                compact
+                title={t('settings.data.local_storage.worktrees.empty_title')}
+                description={
+                  counts.all === 0
+                    ? t('settings.data.local_storage.worktrees.empty_all')
+                    : t('settings.data.local_storage.worktrees.empty_filtered')
+                }
+              />
+            ) : (
+              <div className="pt-2">
+                {groupedEnvs.map(([groupLabel, items]) => {
+                  const groupBytes = items.reduce((sum, env) => sum + (env.sizeBytes ?? 0), 0)
+                  return (
+                    <div key={groupLabel} className="mt-5 first:mt-1.5">
+                      <div className="flex items-center justify-between gap-2 pb-1">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate text-xs font-medium text-foreground">{groupLabel}</span>
+                          <span className="rounded bg-muted/70 px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
+                            {items.length}
+                          </span>
+                        </div>
+                        <span className="text-xs tabular-nums text-muted-foreground">{formatFileSize(groupBytes)}</span>
+                      </div>
+                      <SettingDivider className="my-1.5 bg-border/60" />
+                      {items.map((env) => (
+                        <div key={env.id}>
+                          {renderManagedRow(env)}
+                          <SettingDivider className="my-1.5 bg-border/60" />
+                        </div>
+                      ))}
+                    </div>
+                  )
+                })}
+
+                {filteredOrphans.length > 0 && (
+                  <div className="mt-5 first:mt-1.5">
+                    <div className="flex items-center justify-between gap-2 pb-1">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate text-xs font-medium text-foreground">
+                          {t('settings.data.local_storage.worktrees.orphan_group')}
+                        </span>
+                        <span className="rounded bg-muted/70 px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
+                          {filteredOrphans.length}
+                        </span>
+                      </div>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {formatFileSize(filteredOrphans.reduce((sum, dir) => sum + (dir.sizeBytes ?? 0), 0))}
+                      </span>
+                    </div>
+                    <SettingDivider className="my-1.5 bg-border/60" />
+                    {filteredOrphans.map((dir) => (
+                      <div key={dir.path}>
+                        {renderOrphanRow(dir)}
+                        <SettingDivider className="my-1.5 bg-border/60" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </SettingGroup>
+
+          {settingsSlotEntries.map((entry, index) => (
+            <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
+              <PluginSchemaSettingsSection
+                id={index === 0 ? 'setting-data-local-storage-worktree-settings' : undefined}
+                pluginId={entry.pluginId}
+                titleKey={entry.contribution.titleKey}
+                schema={entry.contribution.schema}
+                onSettingSaved={() => refreshAll()}
+              />
+            </ErrorBoundary>
+          ))}
+        </>
+      ) : (
+        <>
+          <SettingsPageHeader
+            title={t('settings.data.local_storage.title')}
+            help={t('settings.data.local_storage.help')}
+            className="mb-5"
           />
-        </ErrorBoundary>
-      ))}
+
+          {/* Group 1: Storage Overview */}
+          <SettingGroup
+            id="setting-data-local-storage-overview"
+            theme={theme}
+            variant="plain"
+            className={cn(dataSettingsFirstGroupClassName, 'scroll-mt-6')}>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <div className="flex items-center gap-1">
+                <SettingTitle role="heading" aria-level={2}>
+                  {t('settings.data.local_storage.overview.title')}
+                </SettingTitle>
+                <Tooltip content={t('settings.data.local_storage.action.refresh')} asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-7 text-muted-foreground hover:text-foreground"
+                    aria-label={t('settings.data.local_storage.overview.refresh_aria')}
+                    onClick={() => void refreshOverview()}
+                    disabled={loadingOverview}>
+                    <RefreshCw className={cn('size-3.5', loadingOverview && 'animate-spin')} />
+                  </Button>
+                </Tooltip>
+              </div>
+              {overview && (
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {overview.disk.freeBytes !== null
+                    ? t('settings.data.local_storage.overview.summary_with_free', {
+                        total: formatBytes(overview.totalBytes, overview.completeness, unavailableText),
+                        free: formatFileSize(overview.disk.freeBytes)
+                      })
+                    : t('settings.data.local_storage.overview.summary', {
+                        total: formatBytes(overview.totalBytes, overview.completeness, unavailableText)
+                      })}
+                </span>
+              )}
+            </div>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
+            {/* Capacity Bar */}
+            <div className="py-2.5">
+              {loadingOverview && !overview ? (
+                <Skeleton className="h-2.5 w-full rounded-full" />
+              ) : (
+                <div className="flex h-2.5 w-full gap-1 overflow-hidden rounded-full bg-muted/60">
+                  {totalBytes > 0 &&
+                    BAR_ORDER.map((key) => {
+                      const bytes = categoryMap.get(key)?.bytes ?? 0
+                      if (bytes <= 0) return null
+                      const dimmed = hoveredCategory !== null && hoveredCategory !== key
+                      return (
+                        <div
+                          key={key}
+                          onMouseEnter={() => setHoveredCategory(key)}
+                          onMouseLeave={() => setHoveredCategory(null)}
+                          className={cn(
+                            'h-full min-w-1.5 rounded-full transition-all duration-200',
+                            CATEGORY_COLORS[key],
+                            dimmed && 'opacity-25'
+                          )}
+                          style={{ flexGrow: bytes }}
+                          title={`${t(CATEGORY_LABEL_KEYS[key])}: ${formatFileSize(bytes)}`}
+                        />
+                      )
+                    })}
+                </div>
+              )}
+            </div>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
+            {/* Worktrees row */}
+            <SettingRow
+              className={cn(overviewRowClassName('worktrees'), 'cursor-pointer')}
+              onMouseEnter={() => setHoveredCategory('worktrees')}
+              onMouseLeave={() => setHoveredCategory(null)}
+              onClick={() => setActiveView('worktrees')}>
+              <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
+                <SettingRowTitle className="shrink-0 gap-2">
+                  <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.worktrees)} />
+                  <span>{t('settings.data.local_storage.overview.worktrees')}</span>
+                </SettingRowTitle>
+                {snapshot && (
+                  <span className="truncate text-xs tabular-nums text-muted-foreground">
+                    {t('settings.data.local_storage.overview.worktree_counts', {
+                      total: counts.all,
+                      pending: counts.pending
+                    })}
+                  </span>
+                )}
+              </div>
+              <div className="ml-auto flex shrink-0 items-center gap-3">
+                {renderCategoryMetric('worktrees')}
+                <div className={overviewActionsClassName}>
+                  <Tooltip content={t('common.open')} asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-8 text-muted-foreground hover:text-foreground"
+                      aria-label={t('common.open')}
+                      disabled={!worktreesRoot}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        handleOpenPath(worktreesRoot)
+                      }}>
+                      <FolderOpen className="size-4" />
+                    </Button>
+                  </Tooltip>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setActiveView('worktrees')
+                    }}>
+                    <span>{t('settings.data.local_storage.action.manage')}</span>
+                    <ChevronRight className="size-3.5" />
+                  </Button>
+                </div>
+              </div>
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
+            {/* Cloned Repos row + expandable list */}
+            <div
+              id="setting-data-local-storage-repos"
+              className="scroll-mt-6"
+              onMouseEnter={() => setHoveredCategory('repos')}
+              onMouseLeave={() => setHoveredCategory(null)}>
+              <SettingRow className={overviewRowClassName('repos')}>
+                <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
+                  <SettingRowTitle className="shrink-0 gap-2">
+                    <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.repos)} />
+                    <span>{t('settings.data.local_storage.repos.title')}</span>
+                  </SettingRowTitle>
+                  {overview && (
+                    <span className="truncate text-xs tabular-nums text-muted-foreground">
+                      {t('settings.data.local_storage.overview.repo_count', { count: overview.clonedRepos.length })}
+                    </span>
+                  )}
+                  {overview?.paths.reposRoot && (
+                    <span
+                      className="hidden truncate font-mono text-xs text-muted-foreground @xl/settings:inline"
+                      title={overview.paths.reposRoot}>
+                      {shortenHome(overview.paths.reposRoot, homePath)}
+                    </span>
+                  )}
+                </div>
+                <div className="ml-auto flex shrink-0 items-center gap-3">
+                  {renderCategoryMetric('repos')}
+                  <div className={overviewActionsClassName}>
+                    <Tooltip content={t('common.open')} asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-8 text-muted-foreground hover:text-foreground"
+                        aria-label={t('common.open')}
+                        disabled={!overview?.paths.reposRoot}
+                        onClick={() => handleOpenPath(overview?.paths.reposRoot)}>
+                        <FolderOpen className="size-4" />
+                      </Button>
+                    </Tooltip>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 gap-1"
+                      onClick={() => setReposExpanded((prev) => !prev)}>
+                      <span>
+                        {t(
+                          reposExpanded
+                            ? 'settings.data.local_storage.action.collapse'
+                            : 'settings.data.local_storage.action.manage'
+                        )}
+                      </span>
+                      {reposExpanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                    </Button>
+                  </div>
+                </div>
+              </SettingRow>
+
+              {reposExpanded && (
+                <div className="my-2 rounded-lg border border-border-subtle bg-muted/25 px-3.5 py-1">
+                  {!overview || overview.clonedRepos.length === 0 ? (
+                    <div className="py-3 text-center text-xs text-muted-foreground">
+                      {t('settings.data.local_storage.repos.empty')}
+                    </div>
+                  ) : (
+                    overview.clonedRepos.map((repo, index) => (
+                      <div key={repo.path}>
+                        <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate text-[13px] font-medium text-foreground">
+                                {repo.displayPath}
+                              </span>
+                              {repo.inUse ? (
+                                <Badge variant="secondary" className="px-1.5 py-0 text-xs font-normal">
+                                  {repo.hasActiveCloneLock
+                                    ? t('settings.data.local_storage.repos.cloning')
+                                    : t('settings.data.local_storage.repos.in_use')}
+                                </Badge>
+                              ) : (
+                                <Badge
+                                  variant="outline"
+                                  className="border-success-border bg-success-subtle px-1.5 py-0 text-xs font-normal text-success">
+                                  {t('settings.data.local_storage.repos.unused')}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="truncate font-mono text-xs text-muted-foreground" title={repo.path}>
+                              {shortenHome(repo.path, homePath)}
+                            </div>
+                          </div>
+                          <div className="ml-auto flex shrink-0 items-center gap-1">
+                            <span className="mr-1.5 text-xs tabular-nums text-muted-foreground">
+                              {formatBytes(repo.sizeBytes, repo.sizeCompleteness, unavailableText)}
+                            </span>
+                            <Tooltip content={t('common.open')} asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-8 text-muted-foreground hover:text-foreground"
+                                aria-label={t('common.open')}
+                                onClick={() => handleOpenPath(repo.path)}>
+                                <FolderOpen className="size-4" />
+                              </Button>
+                            </Tooltip>
+                            <Tooltip content={t('settings.data.local_storage.action.remove')} asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-8 text-muted-foreground hover:text-destructive focus-visible:text-destructive"
+                                aria-label={t('settings.data.local_storage.action.remove')}
+                                disabled={repo.inUse}
+                                onClick={() => openReleaseModal({ kind: 'repo', repo })}>
+                                <Trash2 className="size-4" />
+                              </Button>
+                            </Tooltip>
+                          </div>
+                        </div>
+                        {index < overview.clonedRepos.length - 1 && <SettingDivider className="my-1 bg-border/60" />}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
+            {/* App data row */}
+            <SettingRow
+              className={overviewRowClassName('app_data')}
+              onMouseEnter={() => setHoveredCategory('app_data')}
+              onMouseLeave={() => setHoveredCategory(null)}>
+              <SettingRowTitle className="gap-2">
+                <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.app_data)} />
+                <span>{t('settings.data.local_storage.overview.app_data')}</span>
+              </SettingRowTitle>
+              <div className="ml-auto flex shrink-0 items-center gap-3">
+                {renderCategoryMetric('app_data')}
+                <div className={overviewActionsClassName}>
+                  <Tooltip content={t('common.open')} asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-8 text-muted-foreground hover:text-foreground"
+                      aria-label={t('common.open')}
+                      disabled={!overview?.paths.appDataPath}
+                      onClick={() => handleOpenPath(overview?.paths.appDataPath)}>
+                      <FolderOpen className="size-4" />
+                    </Button>
+                  </Tooltip>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8"
+                    onClick={() => void navigate({ to: '/settings/data', search: { panel: 'data' }, replace: true })}>
+                    {t('settings.data.data.title')}
+                  </Button>
+                </div>
+              </div>
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
+            {/* Models & Dependencies row */}
+            <SettingRow
+              className={overviewRowClassName('models_dependencies')}
+              onMouseEnter={() => setHoveredCategory('models_dependencies')}
+              onMouseLeave={() => setHoveredCategory(null)}>
+              <SettingRowTitle className="gap-2">
+                <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.models_dependencies)} />
+                <span>{t('settings.data.local_storage.overview.models_dependencies')}</span>
+              </SettingRowTitle>
+              <div className="ml-auto flex shrink-0 items-center gap-3">
+                {renderCategoryMetric('models_dependencies')}
+                <div className={overviewActionsClassName}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8"
+                    onClick={() => void navigate({ to: '/settings/local-models' })}>
+                    {t('settings.dependencies.localModels.title')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8"
+                    onClick={() => void navigate({ to: '/settings/dependencies' })}>
+                    {t('settings.dependencies.title')}
+                  </Button>
+                </div>
+              </div>
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
+            {/* Cache & Logs row */}
+            <SettingRow
+              id="setting-data-local-storage-clear-cache"
+              className={cn(overviewRowClassName('cache_logs'), 'scroll-mt-6')}
+              onMouseEnter={() => setHoveredCategory('cache_logs')}
+              onMouseLeave={() => setHoveredCategory(null)}>
+              <SettingRowTitle className="gap-2">
+                <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.cache_logs)} />
+                <span>{t('settings.data.local_storage.overview.cache_logs')}</span>
+              </SettingRowTitle>
+              <div className="ml-auto flex shrink-0 items-center gap-3">
+                {renderCategoryMetric('cache_logs')}
+                <div className={overviewActionsClassName}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8"
+                    loading={clearingCache}
+                    onClick={handleClearCache}>
+                    {t('common.clear')}
+                  </Button>
+                </div>
+              </div>
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+          </SettingGroup>
+        </>
+      )}
 
       <WorkspaceEnvironmentReleaseModal
         target={releaseTarget}

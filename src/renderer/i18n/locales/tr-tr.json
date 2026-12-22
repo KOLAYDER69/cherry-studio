@@ -5381,7 +5381,6 @@
   "settings.data.local_storage.action.refresh": "Yenile",
   "settings.data.local_storage.action.release": "Serbest bırak",
   "settings.data.local_storage.action.remove": "Kaldır",
-  "settings.data.local_storage.action.view_below": "Aşağıda gör",
   "settings.data.local_storage.auto_release.days": "{{days}} gün sonra",
   "settings.data.local_storage.auto_release.description": "Seçilen gün sayısından sonra referansı olmayan ve commit veya push edilmemiş değişikliği bulunmayan worktree'leri düzenli olarak serbest bırakır.",
   "settings.data.local_storage.auto_release.label": "Boşta kalan worktree'leri otomatik serbest bırak",

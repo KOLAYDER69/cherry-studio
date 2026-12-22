@@ -5453,7 +5453,6 @@
   "settings.data.local_storage.action.refresh": "Odśwież",
   "settings.data.local_storage.action.release": "Zwolnij",
   "settings.data.local_storage.action.remove": "Usuń",
-  "settings.data.local_storage.action.view_below": "Zobacz poniżej",
   "settings.data.local_storage.auto_release.days": "Po {{days}} dniach",
   "settings.data.local_storage.auto_release.description": "Okresowo zwalnia nieużywane worktree bez niezatwierdzonych lub niewypchniętych zmian po wybranej liczbie dni.",
   "settings.data.local_storage.auto_release.label": "Automatycznie zwalniaj nieaktywne worktree",

@@ -5381,7 +5381,6 @@
   "settings.data.local_storage.action.refresh": "Ανανέωση",
   "settings.data.local_storage.action.release": "Αποδέσμευση",
   "settings.data.local_storage.action.remove": "Αφαίρεση",
-  "settings.data.local_storage.action.view_below": "Προβολή παρακάτω",
   "settings.data.local_storage.auto_release.days": "Μετά από {{days}} ημέρες",
   "settings.data.local_storage.auto_release.description": "Αποδεσμεύει περιοδικά μη αναφερόμενα worktree χωρίς αδέσμευτες ή μη απεσταλμένες αλλαγές μετά τον επιλεγμένο αριθμό ημερών.",
   "settings.data.local_storage.auto_release.label": "Αυτόματη αποδέσμευση ανενεργών worktree",
