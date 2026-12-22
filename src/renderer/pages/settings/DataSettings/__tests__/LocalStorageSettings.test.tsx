@@ -401,13 +401,13 @@ describe('LocalStorageSettings', () => {
       return Promise.resolve(undefined)
     })
 
-    render(<LocalStorageSettings />)
+    render(<LocalStorageSettings view="worktrees" />)
     await waitFor(() => expect(screen.getByText('settings.section.worktree')).toBeInTheDocument())
     expect(screen.getByText('settings.worktree.root_dir.label')).toBeInTheDocument()
   })
 
   it('renders auto-release retention select and updates preference value', async () => {
-    render(<LocalStorageSettings />)
+    render(<LocalStorageSettings view="worktrees" />)
     await waitFor(() =>
       expect(screen.getByLabelText('settings.data.local_storage.auto_release.label')).toBeInTheDocument()
     )
@@ -420,44 +420,24 @@ describe('LocalStorageSettings', () => {
     expect(setPreferenceMock).toHaveBeenCalledWith(14)
   })
 
-  it('continues non-v1 cleanup from the inline cache section when the legacy retry marker cannot be written', async () => {
+  it('clears individual cache rows and guards legacy_v1 retry marker failures', async () => {
     const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
     const confirmSpy = vi.spyOn(popup, 'confirm').mockResolvedValueOnce(true)
 
     try {
       render(<LocalStorageSettings />)
-      const cacheSection = document.getElementById('setting-data-local-storage-clear-cache')
-      expect(cacheSection).not.toBeNull()
-      await waitFor(() =>
-        expect(within(cacheSection!).getByText('settings.data.clear_cache.options.legacy_v1.title')).toBeInTheDocument()
-      )
-      await waitFor(() =>
-        expect(within(cacheSection!).queryAllByText('settings.data.clear_cache.calculating')).toHaveLength(0)
-      )
+      const normalRow = await waitFor(() => {
+        const el = screen.getByTestId('local-storage-cache-normal_cache')
+        expect(within(el).queryByText('settings.data.clear_cache.calculating')).not.toBeInTheDocument()
+        return el
+      })
+      const orphanedRow = screen.getByTestId('local-storage-cache-orphaned_data')
+      expect(within(orphanedRow).getByRole('button', { name: 'common.clear' })).toBeDisabled()
 
       const overviewCallsBefore = requestMock.mock.calls.filter(
         ([route]) => route === 'app.local_storage.inspect_overview'
       ).length
 
-      const normalCheckbox = within(cacheSection!)
-        .getByText('settings.data.clear_cache.options.normal_cache.title')
-        .closest('label')!
-        .querySelector('input, [role="checkbox"]') as HTMLElement
-      const legacyCheckbox = within(cacheSection!)
-        .getByText('settings.data.clear_cache.options.legacy_v1.title')
-        .closest('label')!
-        .querySelector('input, [role="checkbox"]') as HTMLElement
-
-      fireEvent.click(normalCheckbox)
-      fireEvent.click(legacyCheckbox)
-      await waitFor(() => expect(confirmSpy).toHaveBeenCalledOnce())
-      await waitFor(() =>
-        expect(within(cacheSection!).getByRole('button', { name: 'settings.data.clear_cache.button' })).toBeEnabled()
-      )
-
-      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
-        throw new DOMException('quota exceeded', 'QuotaExceededError')
-      })
       const previousImpl = requestMock.getMockImplementation()!
       requestMock.mockImplementation((route: string, input?: { groups?: string[] }) => {
         if (route === 'app.cache_cleanup.run') {
@@ -466,18 +446,31 @@ describe('LocalStorageSettings', () => {
         return previousImpl(route, input)
       })
 
-      fireEvent.click(within(cacheSection!).getByRole('button', { name: 'settings.data.clear_cache.button' }))
-
+      fireEvent.click(within(normalRow).getByRole('button', { name: 'common.clear' }))
       await waitFor(() =>
         expect(requestMock).toHaveBeenCalledWith('app.cache_cleanup.run', { groups: ['normal_cache'] })
       )
-      expect(warningSpy).toHaveBeenCalledWith('settings.data.clear_cache.partial_success')
       await waitFor(() => {
         const overviewCallsAfter = requestMock.mock.calls.filter(
           ([route]) => route === 'app.local_storage.inspect_overview'
         ).length
         expect(overviewCallsAfter).toBe(overviewCallsBefore + 1)
       })
+
+      requestMock.mockClear()
+      const legacyRow = await waitFor(() => {
+        const el = screen.getByTestId('local-storage-cache-legacy_v1')
+        expect(within(el).getByRole('button', { name: 'common.clear' })).toBeEnabled()
+        return el
+      })
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+        throw new DOMException('quota exceeded', 'QuotaExceededError')
+      })
+
+      fireEvent.click(within(legacyRow).getByRole('button', { name: 'common.clear' }))
+      await waitFor(() => expect(confirmSpy).toHaveBeenCalledOnce())
+      await waitFor(() => expect(warningSpy).toHaveBeenCalledWith('settings.data.clear_cache.partial_success'))
+      expect(requestMock).not.toHaveBeenCalledWith('app.cache_cleanup.run', expect.anything())
     } finally {
       warningSpy.mockRestore()
       confirmSpy.mockRestore()

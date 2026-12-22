@@ -63,7 +63,7 @@ import {
 } from '@shared/types/localStorage'
 
 import { useSettingsSearchKeyboard } from '../../settingsSearch/store'
-import { CacheCleanupOptionList, useCacheCleanupChecklist } from '../ClearCacheChecklist'
+import { CLEANUP_OPTIONS, useCacheCleanupChecklist } from '../ClearCacheChecklist'
 import type { LocalStorageSubview } from '../dataPanels'
 import { DataSettingsSelect } from '../DataSettingsSelect'
 import { dataSettingsFirstGroupClassName } from '../dataSettingsStyles'
@@ -185,14 +185,16 @@ interface LocalStorageSettingsProps {
   readonly onViewChange?: (view: LocalStorageSubview | undefined) => void
 }
 
-const WORKTREE_SUBVIEW_FOCUS_IDS = new Set(['setting-data-local-storage-worktrees'])
+const WORKTREE_SUBVIEW_FOCUS_IDS = new Set([
+  'setting-data-local-storage-worktrees',
+  'setting-data-local-storage-auto-release',
+  'setting-data-local-storage-worktree-settings'
+])
 
 const OVERVIEW_FOCUS_IDS = new Set([
   'setting-data-local-storage-overview',
   'setting-data-local-storage-repos',
-  'setting-data-local-storage-clear-cache',
-  'setting-data-local-storage-auto-release',
-  'setting-data-local-storage-worktree-settings'
+  'setting-data-local-storage-clear-cache'
 ])
 
 export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view, onViewChange }) => {
@@ -690,6 +692,28 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
             className={cn(dataSettingsFirstGroupClassName, 'scroll-mt-6')}>
             <SettingDivider className={settingsFlatDividerClassName} />
 
+            <SettingRow id="setting-data-local-storage-auto-release" className="scroll-mt-6">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-4">
+                <SettingRowTitle>{t('settings.data.local_storage.auto_release.label')}</SettingRowTitle>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {t('settings.data.local_storage.auto_release.description')}
+                </p>
+              </div>
+              <DataSettingsSelect
+                label={t('settings.data.local_storage.auto_release.label')}
+                value={worktreeAutoReleaseDays}
+                onChange={(value) => void setWorktreeAutoReleaseDays(value)}
+                options={WORKTREE_AUTO_RELEASE_DAYS.map((days) => ({
+                  value: days,
+                  label:
+                    days === 0
+                      ? t('settings.data.local_storage.auto_release.off')
+                      : t('settings.data.local_storage.auto_release.days', { days })
+                }))}
+              />
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+
             {/* Single Toolbar Row */}
             <div className="flex flex-wrap items-center justify-between gap-2 py-1">
               <ToggleGroup
@@ -814,6 +838,18 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
               </div>
             )}
           </SettingGroup>
+
+          {settingsSlotEntries.map((entry, index) => (
+            <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
+              <PluginSchemaSettingsSection
+                id={index === 0 ? 'setting-data-local-storage-worktree-settings' : undefined}
+                pluginId={entry.pluginId}
+                titleKey={entry.contribution.titleKey}
+                schema={entry.contribution.schema}
+                onSettingSaved={() => refreshAll()}
+              />
+            </ErrorBoundary>
+          ))}
         </>
       ) : (
         <>
@@ -1169,7 +1205,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
             <SettingDivider className={settingsFlatDividerClassName} />
           </SettingGroup>
 
-          {/* Group 2: Inline Clear Cache checklist */}
+          {/* Group 2: Inline Clear Cache rows */}
           <SettingGroup
             id="setting-data-local-storage-clear-cache"
             theme={theme}
@@ -1193,75 +1229,59 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
                   </Button>
                 </Tooltip>
               </div>
-              <div className="ml-auto flex shrink-0 items-center gap-3">
-                <span className="text-xs tabular-nums text-muted-foreground">
-                  {t('settings.data.clear_cache.selected_total')}: {cacheChecklist.renderTotal()}
-                </span>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  className="h-8"
-                  disabled={!cacheChecklist.canConfirm}
-                  loading={cacheChecklist.cleaning}
-                  onClick={() => void cacheChecklist.handleConfirm()}>
-                  {t('settings.data.clear_cache.button')}
-                </Button>
-              </div>
             </div>
             <SettingDivider className={settingsFlatDividerClassName} />
-            <CacheCleanupOptionList
-              variant="flat"
-              visibleGroups={cacheChecklist.visibleGroups}
-              selected={cacheChecklist.selected}
-              optionStates={cacheChecklist.optionStates}
-              cleaning={cacheChecklist.cleaning}
-              onToggle={(group, checked) => void cacheChecklist.toggleGroup(group, checked)}
-              renderSize={cacheChecklist.renderSize}
-            />
-            <SettingDivider className={settingsFlatDividerClassName} />
-          </SettingGroup>
+            {CLEANUP_OPTIONS.filter(({ group }) => cacheChecklist.visibleGroups.includes(group)).map(
+              ({ group, icon: Icon, titleKey, descriptionKey }) => {
+                const state = cacheChecklist.optionStates[group]
+                const isRowDisabled =
+                  state.loading ||
+                  cacheChecklist.cleaning ||
+                  (group !== 'legacy_v1' &&
+                    state.inspection?.size.bytes === 0 &&
+                    state.inspection.size.completeness === 'complete')
 
-          {/* Group 3: Worktree auto-release */}
-          <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
-            <SettingTitle role="heading" aria-level={2}>
-              {t('settings.data.local_storage.overview.worktrees')}
-            </SettingTitle>
-            <SettingDivider className={settingsFlatDividerClassName} />
-            <SettingRow id="setting-data-local-storage-auto-release" className="scroll-mt-6">
-              <div className="min-w-0 flex-1 space-y-0.5 pr-4">
-                <SettingRowTitle>{t('settings.data.local_storage.auto_release.label')}</SettingRowTitle>
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {t('settings.data.local_storage.auto_release.description')}
-                </p>
-              </div>
-              <DataSettingsSelect
-                label={t('settings.data.local_storage.auto_release.label')}
-                value={worktreeAutoReleaseDays}
-                onChange={(value) => void setWorktreeAutoReleaseDays(value)}
-                options={WORKTREE_AUTO_RELEASE_DAYS.map((days) => ({
-                  value: days,
-                  label:
-                    days === 0
-                      ? t('settings.data.local_storage.auto_release.off')
-                      : t('settings.data.local_storage.auto_release.days', { days })
-                }))}
-              />
-            </SettingRow>
-            <SettingDivider className={settingsFlatDividerClassName} />
+                return (
+                  <div key={group} data-testid={`local-storage-cache-${group}`}>
+                    <SettingRow className="-mx-2 rounded-md px-2 py-1.5 transition-colors duration-150 hover:bg-muted/40">
+                      <div className="min-w-0 flex-1 space-y-0.5 pr-4">
+                        <SettingRowTitle className="gap-2">
+                          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span>{t(titleKey)}</span>
+                        </SettingRowTitle>
+                        <p className="text-xs leading-5 text-muted-foreground">{t(descriptionKey)}</p>
+                      </div>
+                      <div className="ml-auto flex shrink-0 items-center gap-3">
+                        <div className="flex shrink-0 items-baseline justify-end gap-1.5">
+                          <span className="flex items-center gap-1 text-[13px] font-medium tabular-nums text-foreground">
+                            {cacheChecklist.renderSize(state)}
+                          </span>
+                          <span className="w-8" />
+                        </div>
+                        <div className={overviewActionsClassName}>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className={cn(
+                              'h-8',
+                              group === 'legacy_v1' &&
+                                'hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive'
+                            )}
+                            disabled={isRowDisabled}
+                            loading={cacheChecklist.cleaningGroup === group}
+                            onClick={() => void cacheChecklist.clearSingleGroup(group)}>
+                            {t('common.clear')}
+                          </Button>
+                        </div>
+                      </div>
+                    </SettingRow>
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </div>
+                )
+              }
+            )}
           </SettingGroup>
-
-          {settingsSlotEntries.map((entry, index) => (
-            <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
-              <PluginSchemaSettingsSection
-                id={index === 0 ? 'setting-data-local-storage-worktree-settings' : undefined}
-                pluginId={entry.pluginId}
-                titleKey={entry.contribution.titleKey}
-                schema={entry.contribution.schema}
-                onSettingSaved={() => refreshAll()}
-              />
-            </ErrorBoundary>
-          ))}
         </>
       )}
 

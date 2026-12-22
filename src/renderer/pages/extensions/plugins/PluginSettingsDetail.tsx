@@ -429,7 +429,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             pluginId={pluginId}
             enabled={isEnabled}
             settingsRevision={settingsRevision}
-            onOpenLocalStorage={() => void navigate({ to: '/settings/data', search: { panel: 'local_storage' } })}
+            onOpenLocalStorage={() =>
+              void navigate({ to: '/settings/data', search: { panel: 'local_storage', view: 'worktrees' } })
+            }
           />
         </PluginScopeProvider>
       </ErrorBoundary>
