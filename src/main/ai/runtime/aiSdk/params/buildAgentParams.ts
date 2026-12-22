@@ -84,6 +84,7 @@ import {
   filterStandardParams,
   getTemperature,
   getTopP,
+  normalizeAnthropicThinkingOptions,
   stripUnsupportedModelParams
 } from '../../../utils/modelParameters'
 import {
@@ -99,6 +100,7 @@ import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
 import { observeChatBodyPlugin } from '../retry/chatBodyRetry'
 import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
+import { createThinkingBodyFetch } from './anthropicThinkingBody'
 import { assembleSystemPrompt } from './assembleSystemPrompt'
 import { buildTelemetry } from './buildTelemetry'
 import { resolveCapabilities } from './capabilities'
@@ -890,14 +892,33 @@ function buildAgentOptions(
     // Compatible adapters use different namespaces; Responses can drop tiers for non-OpenAI model IDs.
     bodyParams = { ...bodyParams, service_tier: provider.fastMode.serviceTier ?? 'priority' }
   }
-  const effectiveBudgetTokens = resolveEffectiveThinkingBudget(
-    effectiveProviderOptions,
-    sdkConfig.providerOptionsKey,
-    reasoning.budgetTokens
-  )
-  const maxOutputTokens = adjustMaxOutputTokensForReasoning(requestedMaxOutputTokens, endpointType, {
-    budgetTokens: effectiveBudgetTokens
-  })
+  const normalizeThinking = endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES && request.contextOwner !== 'caller'
+  const serializesAnthropicMessagesHttpBody =
+    endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+    aiSdkProviderId !== 'bedrock' &&
+    ['anthropic', 'azure-anthropic', 'google-vertex-anthropic', 'cherryin', 'newapi', 'aihubmix', 'dmxapi'].includes(
+      sdkConfig.providerId
+    )
+  const cap = requestedMaxOutputTokens ?? model.maxOutputTokens
+  if (normalizeThinking) {
+    const normalized = normalizeAnthropicThinkingOptions(
+      effectiveProviderOptions,
+      sdkConfig.providerOptionsKey,
+      sdkConfig.providerId.split('.')[0],
+      cap
+    )
+    effectiveProviderOptions = normalized.providerOptions
+  }
+  const maxOutputTokens =
+    normalizeThinking && serializesAnthropicMessagesHttpBody
+      ? requestedMaxOutputTokens
+      : adjustMaxOutputTokensForReasoning(requestedMaxOutputTokens, endpointType, {
+          budgetTokens: resolveEffectiveThinkingBudget(
+            effectiveProviderOptions,
+            sdkConfig.providerOptionsKey,
+            reasoning.budgetTokens
+          )
+        })
   if (maxOutputTokens !== undefined) {
     standardParams = { ...standardParams, maxOutputTokens }
   } else if ('maxOutputTokens' in standardParams) {
@@ -913,6 +934,12 @@ function buildAgentOptions(
   const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
   const customBodyParams = chatCompletions ? omit(sanitized.bodyParams, ['stream_options']) : sanitized.bodyParams
+  if (normalizeThinking && serializesAnthropicMessagesHttpBody) {
+    sdkConfig.providerSettings.fetch = createThinkingBodyFetch(
+      sdkConfig.providerSettings.fetch ?? globalThis.fetch,
+      cap
+    )
+  }
   // Capture only filtered body parameters; a fetch closure cannot be sanitized later.
   if (chatCompletions || Object.keys(customBodyParams).length > 0) {
     sdkConfig.providerSettings.fetch = createCustomParamsFetch(
