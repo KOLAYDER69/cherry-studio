@@ -353,6 +353,25 @@ describe('createGitVcsProvider', () => {
     expect(await provider.resolveTargetBranch(standalone)).toMatchObject({ ref: 'release' })
   })
 
+  it('resolves the default target branch when a tag shares the origin tracking ref name', async () => {
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    sh(repo, 'tag', 'origin/main')
+
+    expect(await provider.resolveTargetBranch(repo)).toEqual({
+      ref: 'main',
+      branchName: 'main',
+      kind: 'local',
+      remoteName: null
+    })
+  })
+
+  it('reports the upstream when a tag shares the origin tracking ref name', async () => {
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    sh(repo, 'tag', 'origin/main')
+
+    expect((await provider.getStatus(repo)).upstream).toBe('origin/main')
+  })
+
   it('pushes a new branch with upstream, then fetches and pulls a peer commit', async () => {
     await provider.checkoutBranch(repo, { branch: 'feat/push', create: true })
     await writeFile(path.join(repo, 'a.txt'), 'a1\na2\na3\n')
