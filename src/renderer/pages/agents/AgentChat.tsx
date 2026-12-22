@@ -3,7 +3,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
-import { Button, Checkbox, ConfirmDialog, ControlRow } from '@cherrystudio/ui'
+import { Alert, Button, Checkbox, ConfirmDialog, ControlRow } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -57,6 +57,7 @@ import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import type { Citation } from '@renderer/types/message'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { formatErrorMessage } from '@renderer/utils/error'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import { cn } from '@renderer/utils/style'
 import { pageContextText, withPageContext } from '@shared/ai/agentPageContext'
@@ -375,6 +376,7 @@ const AgentChat = ({
   const isEmptyConversation = Boolean(
     sessionSnapshot &&
     sessionMessagesEnabled &&
+    !runtime.historyError &&
     !runtime.isLoading &&
     !runtime.isPending &&
     !runtime.hasOlder &&
@@ -1136,6 +1138,23 @@ const AgentChatSessionCenter = ({
             title={homeWelcomeText ?? ''}
           />
         </div>
+      )}
+      {runtime.historyError && (
+        <Alert
+          type="error"
+          showIcon
+          message={t('common.error')}
+          description={formatErrorMessage(runtime.historyError)}
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={runtime.isLoading}
+              onClick={() => void runtime.retryHistory()}>
+              {t('common.retry')}
+            </Button>
+          }
+        />
       )}
       {messageList}
     </div>
