@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-21-local-storage-and-worktree-management.md
-2026-12-21-local-storage-and-worktree-management.md: 8a6ef58f36f8f830188ac0e51fe0daab00d5c6be
-2026-12-21-local-storage-and-worktree-management.zh.md: c8ce8c200115ad4bc860e3a53361cb60cb0bded1
+2026-12-21-local-storage-and-worktree-management.md: c125bcdda7798620551b4494b77f31b5032a8d60
+2026-12-21-local-storage-and-worktree-management.zh.md: ca3adf64655edbfcfc2dcb861368beff2be3a90d

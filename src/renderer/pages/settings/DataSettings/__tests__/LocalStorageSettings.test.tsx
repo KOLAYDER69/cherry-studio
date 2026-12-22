@@ -1,30 +1,22 @@
 import '@testing-library/jest-dom/vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUiModule from '@cherrystudio/ui'
+import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 
-const {
-  requestMock,
-  onMock,
-  navigateMock,
-  clearCacheShowMock,
-  getExtensionsMock,
-  usePreferenceMock,
-  setPreferenceMock,
-  translateMock
-} = vi.hoisted(() => ({
-  requestMock: vi.fn(),
-  onMock: vi.fn(() => () => {}),
-  navigateMock: vi.fn(),
-  clearCacheShowMock: vi.fn(),
-  getExtensionsMock: vi.fn(() => []),
-  usePreferenceMock: vi.fn(),
-  setPreferenceMock: vi.fn(),
-  translateMock: (key: string, params?: Record<string, string | number>) =>
-    params ? `${key}:${JSON.stringify(params)}` : key
-}))
+const { requestMock, onMock, navigateMock, getExtensionsMock, usePreferenceMock, setPreferenceMock, translateMock } =
+  vi.hoisted(() => ({
+    requestMock: vi.fn(),
+    onMock: vi.fn(() => () => {}),
+    navigateMock: vi.fn(),
+    getExtensionsMock: vi.fn(() => []),
+    usePreferenceMock: vi.fn(),
+    setPreferenceMock: vi.fn(),
+    translateMock: (key: string, params?: Record<string, string | number>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key
+  }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -152,10 +144,6 @@ vi.mock('../DataSettingsSelect', () => ({
       ))}
     </select>
   )
-}))
-
-vi.mock('../ClearCachePopup', () => ({
-  default: { show: clearCacheShowMock }
 }))
 
 vi.mock('@renderer/components/SettingsPrimitives', () => ({
@@ -293,11 +281,31 @@ describe('LocalStorageSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     usePreferenceMock.mockReturnValue([0, setPreferenceMock])
-    requestMock.mockImplementation((route: string) => {
+    vi.stubGlobal('indexedDB', { databases: vi.fn().mockResolvedValue([]) })
+    localStorage.clear()
+    requestMock.mockImplementation((route: string, input?: { groups?: string[] }) => {
       if (route === 'app.local_storage.inspect_overview') return Promise.resolve(mockOverview)
       if (route === 'app.local_storage.list_environments') return Promise.resolve(mockSnapshot)
       if (route === 'app.local_storage.clean_safe_environments') {
         return Promise.resolve({ releasedCount: 1, failedCount: 0, freedBytes: 512 })
+      }
+      if (route === 'app.cache_cleanup.inspect') {
+        const group = input?.groups?.[0] ?? 'normal_cache'
+        const bytesMap: Record<string, number> = {
+          normal_cache: 1024,
+          site_data: 512,
+          orphaned_data: 0,
+          logs: 256,
+          legacy_v1: 100
+        }
+        return Promise.resolve({
+          results: [
+            {
+              group,
+              size: { bytes: bytesMap[group] ?? 0, accuracy: 'estimated', completeness: 'complete' }
+            }
+          ]
+        })
       }
       if (route === 'agent.workspace.environment.inspect_release') {
         return Promise.resolve({
@@ -314,10 +322,13 @@ describe('LocalStorageSettings', () => {
 
   it('renders overview by default, navigates to the worktrees sub-page, filters environments, and returns', async () => {
     render(<LocalStorageSettings />)
-    await waitFor(() => expect(screen.getByText('settings.data.local_storage.overview.worktrees')).toBeInTheDocument())
+    const overviewSection = document.getElementById('setting-data-local-storage-overview')!
+    await waitFor(() =>
+      expect(within(overviewSection).getByText('settings.data.local_storage.overview.worktrees')).toBeInTheDocument()
+    )
     expect(screen.queryByText('feat/live')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByText('settings.data.local_storage.overview.worktrees'))
+    fireEvent.click(within(overviewSection).getByText('settings.data.local_storage.overview.worktrees'))
     await waitFor(() => expect(screen.getByText('feat/live')).toBeInTheDocument())
 
     const activeRow = screen.getByTestId('local-storage-env-env-active')
@@ -390,14 +401,16 @@ describe('LocalStorageSettings', () => {
       return Promise.resolve(undefined)
     })
 
-    render(<LocalStorageSettings view="worktrees" />)
+    render(<LocalStorageSettings />)
     await waitFor(() => expect(screen.getByText('settings.section.worktree')).toBeInTheDocument())
     expect(screen.getByText('settings.worktree.root_dir.label')).toBeInTheDocument()
   })
 
   it('renders auto-release retention select and updates preference value', async () => {
-    render(<LocalStorageSettings view="worktrees" />)
-    await waitFor(() => expect(screen.getByText('feat/safe')).toBeInTheDocument())
+    render(<LocalStorageSettings />)
+    await waitFor(() =>
+      expect(screen.getByLabelText('settings.data.local_storage.auto_release.label')).toBeInTheDocument()
+    )
 
     const select = screen.getByLabelText('settings.data.local_storage.auto_release.label')
     expect(select).toHaveValue('0')
@@ -407,47 +420,57 @@ describe('LocalStorageSettings', () => {
     expect(setPreferenceMock).toHaveBeenCalledWith(14)
   })
 
-  it('continues non-v1 cleanup from the cache row when the legacy retry marker cannot be written', async () => {
-    vi.stubGlobal('indexedDB', { databases: vi.fn().mockResolvedValue([]) })
-    localStorage.clear()
+  it('continues non-v1 cleanup from the inline cache section when the legacy retry marker cannot be written', async () => {
     const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    const confirmSpy = vi.spyOn(popup, 'confirm').mockResolvedValueOnce(true)
 
     try {
       render(<LocalStorageSettings />)
+      const cacheSection = document.getElementById('setting-data-local-storage-clear-cache')
+      expect(cacheSection).not.toBeNull()
       await waitFor(() =>
-        expect(screen.getByText('settings.data.local_storage.overview.cache_logs')).toBeInTheDocument()
+        expect(within(cacheSection!).getByText('settings.data.clear_cache.options.legacy_v1.title')).toBeInTheDocument()
       )
+      await waitFor(() =>
+        expect(within(cacheSection!).queryAllByText('settings.data.clear_cache.calculating')).toHaveLength(0)
+      )
+
       const overviewCallsBefore = requestMock.mock.calls.filter(
         ([route]) => route === 'app.local_storage.inspect_overview'
       ).length
 
-      const cacheRow = document.getElementById('setting-data-local-storage-clear-cache')
-      expect(cacheRow).not.toBeNull()
-      fireEvent.click(within(cacheRow!).getByRole('button', { name: 'common.clear' }))
-      await waitFor(() => expect(clearCacheShowMock).toHaveBeenCalledOnce())
+      const normalCheckbox = within(cacheSection!)
+        .getByText('settings.data.clear_cache.options.normal_cache.title')
+        .closest('label')!
+        .querySelector('input, [role="checkbox"]') as HTMLElement
+      const legacyCheckbox = within(cacheSection!)
+        .getByText('settings.data.clear_cache.options.legacy_v1.title')
+        .closest('label')!
+        .querySelector('input, [role="checkbox"]') as HTMLElement
+
+      fireEvent.click(normalCheckbox)
+      fireEvent.click(legacyCheckbox)
+      await waitFor(() => expect(confirmSpy).toHaveBeenCalledOnce())
+      await waitFor(() =>
+        expect(within(cacheSection!).getByRole('button', { name: 'settings.data.clear_cache.button' })).toBeEnabled()
+      )
 
       vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
         throw new DOMException('quota exceeded', 'QuotaExceededError')
       })
-      requestMock.mockImplementation((route: string) => {
+      const previousImpl = requestMock.getMockImplementation()!
+      requestMock.mockImplementation((route: string, input?: { groups?: string[] }) => {
         if (route === 'app.cache_cleanup.run') {
           return Promise.resolve({ results: [{ group: 'normal_cache', status: 'cleared' }] })
         }
-        if (route === 'app.local_storage.inspect_overview') return Promise.resolve(mockOverview)
-        if (route === 'app.local_storage.list_environments') return Promise.resolve(mockSnapshot)
-        return Promise.resolve(undefined)
-      })
-      const onClear = clearCacheShowMock.mock.calls[0][0].onClear as (
-        groups: Array<'normal_cache' | 'legacy_v1'>
-      ) => Promise<Array<'normal_cache' | 'legacy_v1'>>
-
-      let remaining: Array<'normal_cache' | 'legacy_v1'> | undefined
-      await act(async () => {
-        remaining = await onClear(['normal_cache', 'legacy_v1'])
+        return previousImpl(route, input)
       })
 
-      expect(remaining).toEqual(['legacy_v1'])
-      expect(requestMock).toHaveBeenCalledWith('app.cache_cleanup.run', { groups: ['normal_cache'] })
+      fireEvent.click(within(cacheSection!).getByRole('button', { name: 'settings.data.clear_cache.button' }))
+
+      await waitFor(() =>
+        expect(requestMock).toHaveBeenCalledWith('app.cache_cleanup.run', { groups: ['normal_cache'] })
+      )
       expect(warningSpy).toHaveBeenCalledWith('settings.data.clear_cache.partial_success')
       await waitFor(() => {
         const overviewCallsAfter = requestMock.mock.calls.filter(
@@ -457,6 +480,7 @@ describe('LocalStorageSettings', () => {
       })
     } finally {
       warningSpy.mockRestore()
+      confirmSpy.mockRestore()
     }
   })
 })

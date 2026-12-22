@@ -196,8 +196,10 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
     const oldLog = join(logDirectory, 'mp118-history.log')
     await mkdir(logDirectory, { recursive: true })
     await writeFile(oldLog, 'MP118 previous session log\n'.repeat(2048))
-    const dialog = page.getByRole('dialog', { name: 'Clear Cache', exact: true })
-    const option = (name: string) => dialog.locator('label').filter({ has: page.getByText(name, { exact: true }) })
+    const clearCacheSection = page.locator('[data-ui~="settings.content"] #setting-data-local-storage-clear-cache')
+    const clearButton = clearCacheSection.getByRole('button', { name: 'Clear Cache', exact: true })
+    const option = (name: string) =>
+      clearCacheSection.locator('label').filter({ has: page.getByText(name, { exact: true }) })
     const size = (name: string) =>
       option(name)
         .locator('span')
@@ -205,12 +207,8 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
           hasText: /^(?:Approx\. )?\d[\d,.]* (?:B|KB|MB|GB)(?: counted; some sizes are unknown)?$|^Unable to calculate$/
         })
         .last()
-    const openCleanup = async () => {
-      await page
-        .locator('[data-ui~="settings.content"] #setting-data-local-storage-clear-cache')
-        .getByRole('button', { name: /^(Clear|Clear Cache)$/ })
-        .click()
-      await expect(dialog).toBeVisible()
+    const waitForCleanupReady = async () => {
+      await expect(clearCacheSection).toBeVisible()
       for (const name of [
         'App cache',
         'Website and mini app data',
@@ -221,30 +219,30 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
         await expect(size(name)).toBeVisible()
         await expect(option(name).getByRole('checkbox')).not.toBeChecked()
       }
-      await expect(dialog.getByRole('button', { name: 'Clear Cache', exact: true })).toBeDisabled()
+      await expect(clearButton).toBeDisabled()
     }
     const assertPreserved = async () => {
       expect(await readMessages()).toEqual(originalMessages)
       expect(await page.evaluate(() => window.api.preference.getAll())).toEqual(originalPreferences)
     }
     try {
-      await openCleanup()
+      await waitForCleanupReady()
       await expect(size('App cache')).not.toHaveText(/^(?:Approx\. )?0 B$/)
       await expect(size('Old logs')).not.toHaveText('0 B')
       await attachScreenshot('MP-118 cache sizes before cleanup')
       await option('App cache').getByRole('checkbox').check()
-      await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(1)
-      await dialog.getByRole('button', { name: 'Clear Cache', exact: true }).click()
-      await expect(dialog).toBeHidden()
+      await expect(clearCacheSection.getByRole('checkbox', { checked: true })).toHaveCount(1)
+      await clearButton.click()
+      await expect(clearButton).toBeDisabled()
       await expect.poll(() => page.evaluate(() => caches.keys())).not.toContain('mp118-cache')
       expect(await readFile(oldLog, 'utf8')).toContain('MP118 previous session log')
       await assertPreserved()
-      await openCleanup()
+      await waitForCleanupReady()
       await attachScreenshot('MP-118 app cache size after clearing')
       await option('Old logs').getByRole('checkbox').check()
-      await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(1)
-      await dialog.getByRole('button', { name: 'Clear Cache', exact: true }).click()
-      await expect(dialog).toBeHidden()
+      await expect(clearCacheSection.getByRole('checkbox', { checked: true })).toHaveCount(1)
+      await clearButton.click()
+      await expect(clearButton).toBeDisabled()
       await expect
         .poll(() =>
           readFile(oldLog).then(
@@ -254,7 +252,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
         )
         .toBe(true)
       await assertPreserved()
-      await openCleanup()
+      await waitForCleanupReady()
       await expect(size('Old logs')).toHaveText('0 B')
       await attachScreenshot('MP-118 cleared cache and historical logs')
       await option('Leftover data from v1').getByRole('checkbox').click()
@@ -279,14 +277,14 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
           })
       )
       try {
-        await dialog.getByRole('button', { name: 'Clear Cache', exact: true }).click()
+        await clearButton.click()
         await expect(
           page.getByText(
             'Waiting for the old database to be released. Close other Cherry Studio windows; cleanup will continue after their connections close.',
             { exact: true }
           )
         ).toBeVisible()
-        await expect(dialog).toBeVisible()
+        await expect(clearCacheSection).toBeVisible()
         await attachScreenshot('MP-118 close other windows while legacy database is in use')
       } finally {
         await connection.evaluate((db) => db.close())
@@ -297,7 +295,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
             if (!otherWindow.isClosed()) throw error
           })
       }
-      await expect(dialog).toBeHidden()
+      await expect(option('Leftover data from v1')).toBeHidden()
       expect(await page.evaluate(() => localStorage.getItem('persist:cherry-studio'))).toBeNull()
       expect(
         await page.evaluate(async () => (await indexedDB.databases()).some(({ name }) => name === 'CherryStudio'))
