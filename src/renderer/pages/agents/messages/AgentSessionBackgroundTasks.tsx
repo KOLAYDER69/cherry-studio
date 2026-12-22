@@ -1,8 +1,10 @@
 import { isToolUIPart } from 'ai'
 import { Loader2, Workflow } from 'lucide-react'
+import { use } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { BackgroundShellContext } from '@renderer/components/chat/messages/blocks/BackgroundShellContext'
 import { useMessageParts, useMessagePartsScopeId } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import { useMessageListActions } from '@renderer/components/chat/messages/MessageListProvider'
 import { collectSubagentIdentifiersFromPart } from '@renderer/components/chat/messages/tools/toolResponse'
@@ -35,7 +37,12 @@ export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
   const tasks = useAgentSessionBackgroundTasks(sessionId)
   const messageId = useMessagePartsScopeId()
   const parts = useMessageParts(messageId ?? '')
-  const backgroundTasks = tasks.filter((task) => !(openAgentToolFlow && isSubagentAnchoredInParts(parts, task)))
+  const shells = use(BackgroundShellContext)
+  const backgroundTasks = tasks.filter(
+    (task) =>
+      !(task.type === 'local_bash' && task.toolCallId && shells.has(task.toolCallId)) &&
+      !(openAgentToolFlow && isSubagentAnchoredInParts(parts, task))
+  )
 
   if (backgroundTasks.length === 0) return null
 
@@ -49,7 +56,7 @@ export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
         classNames={{ content: 'items-center pr-8' }}>
         {backgroundTasks.map((task) => {
           const isWorkflow = task.type === 'local_workflow'
-          const toolCallId = isWorkflow ? undefined : task.toolCallId
+          const toolCallId = task.type === 'subagent' || task.type === 'local_agent' ? task.toolCallId : undefined
           const content = (
             <>
               {isWorkflow ? (

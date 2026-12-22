@@ -61,8 +61,7 @@ it('orders running, failed and pending tasks first and keeps finished tasks behi
       ])}
     />
   )
-  const tasks = screen.getAllByRole('button', { name: /review/ })
-  expect(tasks.map((task) => task.textContent)).toEqual([
+  expect(screen.getAllByRole('button', { name: /review/ }).map((task) => task.textContent)).toEqual([
     'Running review',
     'Failed review',
     'Pending review',
@@ -117,6 +116,7 @@ describe('runtime-owned task settlement', () => {
     expect(screen.getByRole('img', { name: 'message.tools.status.running' })).toBeInTheDocument()
     view.rerender(<AgentSessionDetailsSections sessionId="session" status={status([{ ...task, status: 'stopped' }])} />)
     expect(screen.queryByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toBeNull()
+    fireEvent.click(screen.getByText('agent.right_pane.info.subagents'))
     expect(screen.getByText('Review')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'message.tools.cancelled' })).toBeInTheDocument()
   })
@@ -294,7 +294,7 @@ it('renders the plan progress card with preview truncation and show-all toggle',
   expect(screen.queryByText('Step 5')).toBeNull()
 })
 
-it('shows finished tasks inline with show-all toggle when no tasks are active', () => {
+it('collapses completed tasks and shows a paginated list on expansion', () => {
   const finishedTasks: AgentRunTask[] = [1, 2, 3, 4, 5].map((n) => ({
     id: `shell-${n}`,
     title: `Command ${n}`,
@@ -302,6 +302,8 @@ it('shows finished tasks inline with show-all toggle when no tasks are active', 
     taskType: 'background_shell'
   }))
   render(<AgentSessionDetailsSections status={status(finishedTasks)} />)
+  expect(screen.queryByText('Command 4')).toBeNull()
+  fireEvent.click(screen.getByText('agent.right_pane.info.shell_tasks'))
   expect(screen.getByText('Command 4')).toBeInTheDocument()
   expect(screen.queryByText('Command 5')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_all' }))

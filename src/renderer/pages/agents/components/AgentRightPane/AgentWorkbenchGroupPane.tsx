@@ -296,7 +296,7 @@ function WorkbenchGroupPaneInner({
   useEffect(() => {
     if (!pendingKeyboardFocusRef.current) return
     pendingKeyboardFocusRef.current = false
-    if (!isGroupOpen || !activeKey || isNewTabKey(activeKey)) return
+    if (!isGroupOpen || !activeKey) return
     const targetId = `${prefix}-${activeKey}`
     const frame = requestAnimationFrame(() => {
       document.getElementById(targetId)?.focus()

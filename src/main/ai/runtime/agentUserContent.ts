@@ -6,6 +6,8 @@ import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSe
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { isScheduledRunReportPart } from '@shared/data/types/uiParts'
 
+import { buildDeliveryTurnContextText } from '../agentSession/deliveryTurnContext'
+
 export function withAgentContext(
   message: AgentSessionMessageEntity,
   context?: CherryMessagePart[]
@@ -70,6 +72,7 @@ export function wrapAgentSessionDeliveryContent(message: AgentSessionMessageEnti
 
   const boundary = randomUUID().replaceAll('-', '')
   const scheduledRun = message.delivery.scheduledRun
+  const deliveryTurnContext = buildDeliveryTurnContextText(message.delivery)
   const isApprovalReview = Boolean(message.delivery.approvalReview)
   const isSubagentReply = Boolean(message.delivery.delegation && message.delivery.inReplyTo) && !isApprovalReview
   const context = JSON.stringify({
@@ -91,6 +94,7 @@ export function wrapAgentSessionDeliveryContent(message: AgentSessionMessageEnti
     ...(isSubagentReply ? [SUBAGENT_DELEGATION_REPLY_NOTICE] : []),
     `<<<CHERRY_SESSION_DELIVERY boundary="${boundary}">>>`,
     context,
+    ...(deliveryTurnContext ? [deliveryTurnContext] : []),
     `<<<CHERRY_SESSION_CONTENT boundary="${boundary}">>>`,
     defangSystemReminderTags(content),
     `<<<END_CHERRY_SESSION_CONTENT boundary="${boundary}">>>`,

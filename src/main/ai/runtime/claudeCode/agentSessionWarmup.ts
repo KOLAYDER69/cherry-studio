@@ -13,6 +13,7 @@ import { modelService } from '@data/services/ModelService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import {
   CHERRY_FAST_MODE_HEADER,
@@ -71,7 +72,7 @@ export interface ClaudeCodeAgentSessionQueryRequest extends WarmQueryRequest {
   connectionConfig: ConnectionConfig
   settings: ClaudeCodeSettings
   sdkModelId: string
-  contextWindow?: { model: string; tokens: number }
+  contextWindow?: { model: string; tokens: number; outputReservation?: number }
   usageCapture: AgentSessionUsageCapture
 }
 
@@ -132,6 +133,7 @@ interface ConnectionMaterializationFacts {
   skills: string[]
   skillRoots: string[]
   notificationContext: AgentNotificationContext
+  builtinMcp: ReturnType<typeof builtinMcpContext>['facts']
   compactionPercent?: number
   contextWindow: number | null
   maxOutputTokens: number | null
@@ -435,6 +437,7 @@ async function deriveConnectionConfigFromSnapshot(
     materialized ?? (await buildClaudeSkillScope(agent, cwd, notificationContext.sourceChannel !== null))
   const proxyEnvironmentFingerprint =
     materialized?.proxyEnvironmentFingerprint ?? (await deriveAgentProxyEnvironmentFingerprint(agent, routeFacts))
+  const knowledgeBaseIds = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds)
   const rebuildFacts = {
     promptSuggestions: !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled'),
     modelId: uniqueModelId,
@@ -465,9 +468,7 @@ async function deriveConnectionConfigFromSnapshot(
       materialized?.promptModelName !== undefined
         ? materialized.promptModelName
         : resolvePromptModelName(uniqueModelId, agent),
-    browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-    computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
+    builtinMcp: materialized?.builtinMcp ?? builtinMcpContext(agent, knowledgeBaseIds, notificationContext).facts,
     builtinRole: agent.configuration?.builtin_role ?? null,
     bootstrapCompleted: agent.configuration?.bootstrap_completed ?? null,
     skills: [...skills].sort(),
@@ -479,7 +480,7 @@ async function deriveConnectionConfigFromSnapshot(
     disabledTools: [...(agent.disabledTools ?? [])].sort(),
     subagentDelegation: session.subagentDelegation ?? null,
     hideFileWriteTools: agent.configuration?.permission_mode === 'plan',
-    knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
+    knowledgeBaseIds,
     mcp: materialized?.mcp ?? deriveMcpDefinitionFacts(agent.mcps),
     notificationContext
   }
@@ -513,6 +514,7 @@ function deriveMcpDefinitionFacts(mcpIds: string[] | null | undefined, snapshots
     return {
       mcpId,
       id: server.id,
+      isActive: server.isActive,
       name: server.name,
       instructions: application.get('McpRuntimeService').getConnectedServerInstructions(server.id) ?? null,
       type: server.type,
@@ -563,6 +565,11 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   if (!uniqueModelId) return undefined
   const linkedChannelSnapshot = resolveLinkedNotifyChannel(session.id, agent.id)
   const notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot)
+  const builtinMcp = builtinMcpContext(
+    agent,
+    resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
+    notificationContext
+  )
   const mcpServerSnapshots = captureMcpServerSnapshots(agent.mcps)
 
   const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
@@ -620,6 +627,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
         mcpServerSnapshots,
         linkedChannelSnapshot,
         notificationContext,
+        builtinMcp,
         knowledgeBaseIds: selectedKnowledgeBaseIds,
         supportsImages: Array.isArray(model.capabilities) && isVisionModel(model),
         thinkingOptions:
@@ -651,6 +659,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       // Agent data is the first additional directory; the remaining entries are the skill scope.
       skillRoots: settings.additionalDirectories?.slice(1) ?? [],
       notificationContext,
+      builtinMcp: builtinMcp.facts,
       compactionPercent,
       contextWindow: contextWindow ?? null,
       maxOutputTokens: maxOutputTokens ?? null,
@@ -677,6 +686,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       : {})
   })
 
+  const outputReservation = Number(settings.env?.CLAUDE_CODE_MAX_OUTPUT_TOKENS)
   options.promptSuggestions = !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled')
 
   return {
@@ -690,7 +700,13 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     settings,
     sdkModelId,
     ...(route.branch === 'gateway' && contextWindow
-      ? { contextWindow: { model: sdkModelId, tokens: contextWindow } }
+      ? {
+          contextWindow: {
+            model: sdkModelId,
+            tokens: contextWindow,
+            ...(outputReservation > 0 && { outputReservation })
+          }
+        }
       : {}),
     usageCapture: route.usageCapture
   }

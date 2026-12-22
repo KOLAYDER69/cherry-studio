@@ -7,6 +7,7 @@ import { createMcpHandler, type McpHttpHandler, type McpServer } from '@modelcon
 import { loggerService } from '@logger'
 import { createAutomationReplController } from '@main/ai/mcp/servers/automationRepl'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 const logger = loggerService.withContext('LocalAgentMcpBridgeService')
 const MCP_ROUTE_PREFIX = '/mcp/'
@@ -16,6 +17,7 @@ export interface LocalAgentBrowserLeaseInput {
   sessionId: string
   agentId: string
   isBrowserAllowed?: () => boolean
+  permissionMode?: () => AgentPermissionMode | undefined
   isReadOnly?: () => boolean
 }
 
@@ -110,6 +112,7 @@ export class LocalAgentMcpBridgeService extends BaseService {
 
     const controller = createAutomationReplController(input.sessionId, input.agentId, {
       browserOnly: true,
+      permissionMode: input.permissionMode,
       isBrowserAllowed: input.isBrowserAllowed,
       isReadOnly: input.isReadOnly
     })

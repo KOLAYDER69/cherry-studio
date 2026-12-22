@@ -72,7 +72,7 @@ export class CursorConnection extends LocalConnection {
         config: this.config,
         headless: this.headless,
         signal: this.abort.signal,
-        isReadOnly: () => this.mode.permissionMode === 'plan'
+        permissionMode: () => this.mode.permissionMode
       }),
       acquireLocalAgentSubagentLease({
         sessionId: this.sessionId,

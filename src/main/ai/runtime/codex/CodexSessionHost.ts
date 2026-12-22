@@ -220,7 +220,7 @@ export class CodexSessionHost extends LocalConnection {
           config: this.config,
           headless: this.headless,
           signal,
-          isReadOnly: () => selectedPermissionMode(this.localSessionInfo.mode) === 'plan'
+          permissionMode: () => selectedPermissionMode(this.localSessionInfo.mode)
         }),
         acquireLocalAgentSubagentLease({
           sessionId: this.sessionId,

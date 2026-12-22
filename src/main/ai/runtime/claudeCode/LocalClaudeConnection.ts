@@ -240,7 +240,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         config: this.config,
         headless,
         signal,
-        isReadOnly: () => this.effectivePermissionMode === 'plan'
+        permissionMode: () => this.effectivePermissionMode
       }),
       acquireLocalAgentSubagentLease({
         sessionId,
@@ -354,6 +354,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         const answer = await this.approve(options.toolUseID, name, input, options.signal, {
           canonicalTool: projectBuiltinToolCall(name, input) ?? projectClaudeToolCall(name, input),
           approval: {
+            acceptsDenialReason: true,
             options: [
               { optionId: 'allow', decision: 'accept' as const, label: 'allow' as const, name: 'Allow' },
               {

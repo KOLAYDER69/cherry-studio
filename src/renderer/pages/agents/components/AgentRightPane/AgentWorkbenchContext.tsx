@@ -232,6 +232,7 @@ export interface AgentWorkbenchContextValue {
   readonly dockStateRef: RefObject<WorkbenchDockState>
   readonly launcherFocusSeq: Readonly<Record<WorkbenchDockGroup, number>>
   readonly feasibility: WorkbenchDockFeasibility
+  readonly rightWorkbenchOpen: boolean
   readonly isWorkbenchOpen: boolean
   readonly availableTabs: readonly WorkbenchOpenTab[]
   readonly tabMap: ReadonlyMap<string, WorkbenchOpenTab>
@@ -2092,6 +2093,8 @@ export function AgentWorkbenchProvider({
 
   const toggleWorkbench = useCallback(
     (group: WorkbenchDockGroup) => {
+      // Opening or closing Right remounts both toggles in the opposite header.
+      if (group === 'right' && document.activeElement === workbenchToggleRef.current) restoreFocusToToggle(group)
       const current = dockStateRef.current
       if (current.openByGroup[group]) {
         closeGroup(group)
@@ -2108,7 +2111,7 @@ export function AgentWorkbenchProvider({
       setDockState(next)
       persistDockState(next)
     },
-    [closeGroup, feasibility.bottom.feasible, persistDockState, tabMap]
+    [closeGroup, feasibility.bottom.feasible, persistDockState, restoreFocusToToggle, tabMap]
   )
 
   const toggleGroupMaximized = useCallback(
@@ -2406,6 +2409,7 @@ export function AgentWorkbenchProvider({
       launcherFocusSeq,
       feasibility,
       isWorkbenchOpen,
+      rightWorkbenchOpen,
       availableTabs,
       tabMap,
       canTabMaximize,
@@ -2481,6 +2485,7 @@ export function AgentWorkbenchProvider({
       hintAnchorTabKey,
       hints,
       isWorkbenchOpen,
+      rightWorkbenchOpen,
       launcherFocusSeq,
       movePin,
       moveTabToGroup,

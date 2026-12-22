@@ -1511,7 +1511,11 @@ describe('MessageGroup', () => {
     expect(screen.getByTestId('scheduled-run-report-content')).toHaveTextContent('PR #12 needs your review.')
   })
 
-  it('starts failed delivered agent messages expanded with failed badge', () => {
+  it.each([
+    ['failed', 'failed', 'agent.session_delivery.status.failed'],
+    ['consumed', 'failed', 'agent.session_delivery.execution_failed'],
+    ['consumed', 'interrupted', 'agent.session_delivery.execution_interrupted']
+  ] as const)('distinguishes %s delivery from %s execution in the expanded message', (status, outcome, label) => {
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'vertical',
       gridColumns: 2,
@@ -1533,10 +1537,10 @@ describe('MessageGroup', () => {
         replyPolicy: 'none',
         turnRef: null,
         sourceMessageId: null,
-        outcome: 'failed',
+        outcome,
         error: { message: 'Delivery timed out' },
         statusAt: new Date().toISOString(),
-        status: 'failed',
+        status,
         inReplyTo: null
       }
     } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
@@ -1549,7 +1553,7 @@ describe('MessageGroup', () => {
 
     const card = screen.getByTestId('delivered-agent-message')
     const trigger = within(card).getByRole('button', { expanded: true })
-    expect(within(trigger).getByText('agent.session_delivery.status.failed')).toBeVisible()
+    expect(within(trigger).getByText(label)).toBeVisible()
     expect(screen.getByTestId('message-parts-content')).toBeVisible()
   })
 
