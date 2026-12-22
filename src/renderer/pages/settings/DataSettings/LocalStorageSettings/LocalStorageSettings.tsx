@@ -44,7 +44,7 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
-import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import {
   uiPluginRegistry,
   usePluginNamespaceTranslation,
@@ -284,10 +284,6 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
     onClear: runCleanup,
     refreshKey: overviewRefreshTick
   })
-
-  const scrollToClearCache = () => {
-    document.getElementById('setting-data-local-storage-clear-cache')?.scrollIntoView({ behavior: 'smooth' })
-  }
 
   useEffect(() => {
     refreshAll()
@@ -1184,103 +1180,66 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
             </SettingRow>
             <SettingDivider className={settingsFlatDividerClassName} />
 
-            {/* Cache & Logs row */}
-            <SettingRow
-              className={overviewRowClassName('cache_logs')}
-              onMouseEnter={() => setHoveredCategory('cache_logs')}
-              onMouseLeave={() => setHoveredCategory(null)}>
-              <SettingRowTitle className="gap-2">
-                <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.cache_logs)} />
-                <span>{t('settings.data.local_storage.overview.cache_logs')}</span>
-              </SettingRowTitle>
-              <div className="ml-auto flex shrink-0 items-center gap-3">
-                {renderCategoryMetric('cache_logs')}
-                <div className={overviewActionsClassName}>
-                  <Button type="button" variant="outline" size="sm" className="h-8" onClick={scrollToClearCache}>
-                    {t('common.clear')}
-                  </Button>
-                </div>
-              </div>
-            </SettingRow>
-            <SettingDivider className={settingsFlatDividerClassName} />
-          </SettingGroup>
+            {/* Cache & Logs rows expanded directly inside Storage Overview */}
+            <div id="setting-data-local-storage-clear-cache" className="scroll-mt-6">
+              {CLEANUP_OPTIONS.filter(({ group }) => cacheChecklist.visibleGroups.includes(group)).map(
+                ({ group, titleKey, descriptionKey }) => {
+                  const state = cacheChecklist.optionStates[group]
+                  const bytes = state.inspection?.size.bytes ?? null
+                  const pct = totalBytes > 0 && bytes != null ? Math.round((bytes / totalBytes) * 100) : 0
+                  const isRowDisabled =
+                    state.loading ||
+                    cacheChecklist.cleaning ||
+                    (group !== 'legacy_v1' &&
+                      state.inspection?.size.bytes === 0 &&
+                      state.inspection.size.completeness === 'complete')
 
-          {/* Group 2: Inline Clear Cache rows */}
-          <SettingGroup
-            id="setting-data-local-storage-clear-cache"
-            theme={theme}
-            variant="plain"
-            className={cn(settingsFlatGroupClassName, 'scroll-mt-6')}>
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-              <div className="flex items-center gap-1">
-                <SettingTitle role="heading" aria-level={2}>
-                  {t('settings.data.clear_cache.title')}
-                </SettingTitle>
-                <Tooltip content={t('settings.data.local_storage.action.refresh')} asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-7 text-muted-foreground hover:text-foreground"
-                    aria-label={t('settings.data.local_storage.action.refresh')}
-                    disabled={cacheChecklist.cleaning}
-                    onClick={() => void cacheChecklist.refreshInspections()}>
-                    <RefreshCw className="size-3.5" />
-                  </Button>
-                </Tooltip>
-              </div>
+                  return (
+                    <div key={group} data-testid={`local-storage-cache-${group}`}>
+                      <SettingRow
+                        className={overviewRowClassName('cache_logs')}
+                        onMouseEnter={() => setHoveredCategory('cache_logs')}
+                        onMouseLeave={() => setHoveredCategory(null)}>
+                        <div className="min-w-0 flex-1 space-y-0.5 pr-4">
+                          <SettingRowTitle className="gap-2">
+                            <span className={cn('size-2 shrink-0 rounded-full', CATEGORY_COLORS.cache_logs)} />
+                            <span>{t(titleKey)}</span>
+                          </SettingRowTitle>
+                          <p className="text-xs leading-5 text-muted-foreground">{t(descriptionKey)}</p>
+                        </div>
+                        <div className="ml-auto flex shrink-0 items-center gap-3">
+                          <div className="flex shrink-0 items-baseline justify-end gap-1.5">
+                            <span className="flex items-center gap-1 text-[13px] font-medium tabular-nums text-foreground">
+                              {cacheChecklist.renderSize(state)}
+                            </span>
+                            <span className="w-8 text-right text-xs tabular-nums text-muted-foreground">
+                              {pct >= 1 ? `${pct}%` : ''}
+                            </span>
+                          </div>
+                          <div className={overviewActionsClassName}>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className={cn(
+                                'h-8',
+                                group === 'legacy_v1' &&
+                                  'hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive'
+                              )}
+                              disabled={isRowDisabled}
+                              loading={cacheChecklist.cleaningGroup === group}
+                              onClick={() => void cacheChecklist.clearSingleGroup(group)}>
+                              {t('common.clear')}
+                            </Button>
+                          </div>
+                        </div>
+                      </SettingRow>
+                      <SettingDivider className={settingsFlatDividerClassName} />
+                    </div>
+                  )
+                }
+              )}
             </div>
-            <SettingDivider className={settingsFlatDividerClassName} />
-            {CLEANUP_OPTIONS.filter(({ group }) => cacheChecklist.visibleGroups.includes(group)).map(
-              ({ group, icon: Icon, titleKey, descriptionKey }) => {
-                const state = cacheChecklist.optionStates[group]
-                const isRowDisabled =
-                  state.loading ||
-                  cacheChecklist.cleaning ||
-                  (group !== 'legacy_v1' &&
-                    state.inspection?.size.bytes === 0 &&
-                    state.inspection.size.completeness === 'complete')
-
-                return (
-                  <div key={group} data-testid={`local-storage-cache-${group}`}>
-                    <SettingRow className="-mx-2 rounded-md px-2 py-1.5 transition-colors duration-150 hover:bg-muted/40">
-                      <div className="min-w-0 flex-1 space-y-0.5 pr-4">
-                        <SettingRowTitle className="gap-2">
-                          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span>{t(titleKey)}</span>
-                        </SettingRowTitle>
-                        <p className="text-xs leading-5 text-muted-foreground">{t(descriptionKey)}</p>
-                      </div>
-                      <div className="ml-auto flex shrink-0 items-center gap-3">
-                        <div className="flex shrink-0 items-baseline justify-end gap-1.5">
-                          <span className="flex items-center gap-1 text-[13px] font-medium tabular-nums text-foreground">
-                            {cacheChecklist.renderSize(state)}
-                          </span>
-                          <span className="w-8" />
-                        </div>
-                        <div className={overviewActionsClassName}>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className={cn(
-                              'h-8',
-                              group === 'legacy_v1' &&
-                                'hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive'
-                            )}
-                            disabled={isRowDisabled}
-                            loading={cacheChecklist.cleaningGroup === group}
-                            onClick={() => void cacheChecklist.clearSingleGroup(group)}>
-                            {t('common.clear')}
-                          </Button>
-                        </div>
-                      </div>
-                    </SettingRow>
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                  </div>
-                )
-              }
-            )}
           </SettingGroup>
         </>
       )}

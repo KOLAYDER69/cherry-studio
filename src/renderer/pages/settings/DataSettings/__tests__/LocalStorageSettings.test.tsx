@@ -339,8 +339,13 @@ describe('LocalStorageSettings', () => {
     expect(screen.getByText('orphan-dir')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    await waitFor(() => expect(screen.getByText('settings.data.local_storage.overview.cache_logs')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('settings.data.clear_cache.options.normal_cache.title')).toBeInTheDocument()
+    )
     expect(screen.queryByText('orphan-dir')).not.toBeInTheDocument()
+    expect(screen.queryByText('settings.data.local_storage.overview.cache_logs')).not.toBeInTheDocument()
+    const overview = document.getElementById('setting-data-local-storage-overview')!
+    expect(overview.querySelector('#setting-data-local-storage-clear-cache')).not.toBeNull()
   })
 
   it('runs clean safe batch action through IPC', async () => {
