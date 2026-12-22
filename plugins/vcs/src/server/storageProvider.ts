@@ -5,7 +5,7 @@ import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
 import type { AgentWorkspaceManagedRepo, AgentWorkspaceStorageProvider } from '@cherrystudio/plugin-sdk/server/agent'
 
-import { getCloneLockPath, isCloneLockActive, normalizeCloneDirKey } from './clone'
+import { getCloneLockPath, isCloneLockActive } from './clone'
 import type { Git } from './git'
 import { resolveWorktreesRoot, type VcsPluginSettings } from './settings'
 
@@ -219,7 +219,7 @@ async function scanClonedRepoDirs(reposRoot: string, logger: ServerPluginContext
       continue
     }
     for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue
+      if (entry.name === '.git' || entry.name.startsWith('.cherry-clone-')) continue
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue
       const fullPath = path.join(dir, entry.name)
       if (await hasGitMarker(fullPath)) {
@@ -399,8 +399,24 @@ async function pathExistsOrInaccessible(targetPath: string): Promise<boolean> {
   }
 }
 
-async function findNestedGitRepos(repoPath: string): Promise<{ repos: string[]; failed: boolean }> {
+function hasActiveCloneReservation(repoVariants: SafePathVariants, activeCloneDirs: ReadonlySet<string>): boolean {
+  if (activeCloneDirs.size === 0) return false
+  const lowerVariants = repoVariants.variants.map((variant) => variant.toLowerCase())
+  for (const activeKey of activeCloneDirs) {
+    if (
+      lowerVariants.some((variant) => isSegmentContained(variant, activeKey) || isSegmentContained(activeKey, variant))
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+async function inspectNestedRepoTree(
+  repoPath: string
+): Promise<{ repos: string[]; lockFiles: string[]; failed: boolean }> {
   const repos: string[] = []
+  const lockFiles: string[] = []
   const visited = new Set<string>()
   const stack: string[] = []
   let failed = false
@@ -418,9 +434,13 @@ async function findNestedGitRepos(repoPath: string): Promise<{ repos: string[]; 
       return
     }
     for (const entry of entries) {
-      if (entry.name === '.git' || entry.name.startsWith('.')) continue
-      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      if (entry.name === '.git' || entry.name.startsWith('.cherry-clone-')) continue
       const childPath = path.join(dir, entry.name)
+      if (entry.name.startsWith('.') && entry.name.endsWith('.cherry-clone.lock')) {
+        if (!entry.isDirectory()) lockFiles.push(childPath)
+        continue
+      }
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
       if (await hasGitMarker(childPath)) {
         repos.push(childPath)
       }
@@ -433,7 +453,7 @@ async function findNestedGitRepos(repoPath: string): Promise<{ repos: string[]; 
     const nextDir = stack.pop()!
     await pushChildren(nextDir)
   }
-  return { repos, failed }
+  return { repos, lockFiles, failed }
 }
 
 /**
@@ -452,6 +472,23 @@ export async function countLiveLinkedWorktrees(
 
   const liveWorktrees = new Set<string>()
 
+  let commonDir: string
+  try {
+    const rawCommonDir = (
+      await git.run(['rev-parse', '--git-common-dir'], {
+        cwd: repoPath,
+        signal,
+        timeoutMs: 15_000
+      })
+    ).trim()
+    if (!rawCommonDir) return 1
+    commonDir = path.resolve(repoPath, rawCommonDir)
+  } catch (error) {
+    logger.warn('Failed to resolve Git common directory for repo; treating as protected', { repoPath, error })
+    return 1
+  }
+  const commonDirCanonical = (await resolveCanonicalSafe(commonDir)) ?? commonDir
+
   try {
     const porcelain = await git.run(['worktree', 'list', '--porcelain'], {
       cwd: repoPath,
@@ -461,7 +498,8 @@ export async function countLiveLinkedWorktrees(
     for (const block of parseWorktreeListPorcelain(porcelain)) {
       const resolved = path.resolve(block.worktreePath)
       const canonical = (await resolveCanonicalSafe(resolved)) ?? resolved
-      if (canonical === repoCanonical) continue
+      // Submodules report their backing `.git/modules/<name>` directory as the primary worktree entry.
+      if (canonical === repoCanonical || canonical === commonDirCanonical) continue
       if (block.locked || (await pathExistsOrInaccessible(resolved))) {
         liveWorktrees.add(canonical)
       }
@@ -471,7 +509,7 @@ export async function countLiveLinkedWorktrees(
     return 1
   }
 
-  const worktreesAdminDir = path.join(repoPath, '.git', 'worktrees')
+  const worktreesAdminDir = path.join(commonDir, 'worktrees')
   try {
     const entries = await fs.readdir(worktreesAdminDir, { withFileTypes: true })
     for (const entry of entries) {
@@ -509,8 +547,8 @@ export function createVcsStorageProvider(options: CreateVcsStorageProviderOption
   const { git, defaultWorktreesRoot, reposRoot, activeCloneDirs, getSettings, logger } = options
 
   const isRepoLockActive = async (repoPath: string): Promise<boolean> => {
-    const lockKey = normalizeCloneDirKey(repoPath)
-    if (activeCloneDirs.has(lockKey)) return true
+    const repoVariants = await resolvePathVariantsSafe(repoPath)
+    if (hasActiveCloneReservation(repoVariants, activeCloneDirs)) return true
     return isCloneLockActive(getCloneLockPath(repoPath))
   }
 
@@ -521,10 +559,14 @@ export function createVcsStorageProvider(options: CreateVcsStorageProviderOption
     const [selfLock, selfLinked, nested] = await Promise.all([
       isRepoLockActive(repoPath),
       countLiveLinkedWorktrees(git, repoPath, signal, logger),
-      findNestedGitRepos(repoPath)
+      inspectNestedRepoTree(repoPath)
     ])
     let hasActiveCloneLock = selfLock
     let linkedWorktreeCount = selfLinked + (nested.failed ? 1 : 0)
+    if (!hasActiveCloneLock && nested.lockFiles.length > 0) {
+      const lockStates = await Promise.all(nested.lockFiles.map((lockPath) => isCloneLockActive(lockPath)))
+      if (lockStates.some(Boolean)) hasActiveCloneLock = true
+    }
     if (nested.repos.length > 0) {
       const nestedChecks = await Promise.all(
         nested.repos.map(async (nestedRepo) => ({

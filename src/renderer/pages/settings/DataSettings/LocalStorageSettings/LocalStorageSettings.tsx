@@ -482,16 +482,31 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
     return map
   }, [overview])
 
+  const overviewCacheGroupMap = useMemo(() => {
+    const map = new Map<
+      NonNullable<LocalStorageOverview['cacheGroups']>[number]['group'],
+      NonNullable<LocalStorageOverview['cacheGroups']>[number]
+    >()
+    for (const entry of overview?.cacheGroups ?? []) map.set(entry.group, entry)
+    return map
+  }, [overview?.cacheGroups])
   const visibleCacheOptions = useMemo(
     () => CLEANUP_OPTIONS.filter(({ group }) => cacheChecklist.visibleGroups.includes(group)),
     [cacheChecklist.visibleGroups]
   )
+  const getEffectiveCacheInspection = useCallback(
+    (group: (typeof CLEANUP_OPTIONS)[number]['group']) =>
+      overviewCacheGroupMap.get(group) ?? cacheChecklist.optionStates[group].inspection,
+    [cacheChecklist.optionStates, overviewCacheGroupMap]
+  )
   const allCacheLoaded =
     visibleCacheOptions.length > 0 &&
-    visibleCacheOptions.every(({ group }) => !cacheChecklist.optionStates[group].loading)
+    visibleCacheOptions.every(
+      ({ group }) => overviewCacheGroupMap.has(group) || !cacheChecklist.optionStates[group].loading
+    )
   const nonCacheBytes = OVERVIEW_CATEGORY_ORDER.reduce((sum, key) => sum + (categoryMap.get(key)?.bytes ?? 0), 0)
   const cacheBytesSum = visibleCacheOptions.reduce(
-    (sum, { group }) => sum + (cacheChecklist.optionStates[group].inspection?.size.bytes ?? 0),
+    (sum, { group }) => sum + (getEffectiveCacheInspection(group)?.size.bytes ?? 0),
     0
   )
   const displayTotalBytes = allCacheLoaded ? nonCacheBytes + cacheBytesSum : (overview?.totalBytes ?? 0)
@@ -500,8 +515,10 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
     (!allCacheLoaded && !overview) ||
     visibleCacheOptions.some(({ group }) => {
       const state = cacheChecklist.optionStates[group]
+      const inspection = getEffectiveCacheInspection(group)
       return (
-        !state.loading && (state.inspection?.size.bytes === null || state.inspection?.size.completeness === 'partial')
+        (overviewCacheGroupMap.has(group) || !state.loading) &&
+        (inspection?.size.bytes === null || inspection?.size.completeness === 'partial')
       )
     })
       ? 'partial'
@@ -518,7 +535,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
       ? visibleCacheOptions.map(({ group, titleKey }) => ({
           key: group,
           label: t(titleKey),
-          bytes: cacheChecklist.optionStates[group].inspection?.size.bytes ?? 0,
+          bytes: getEffectiveCacheInspection(group)?.size.bytes ?? 0,
           color: SEGMENT_COLORS[group]
         }))
       : (categoryMap.get('cache_logs')?.bytes ?? 0) > 0
@@ -1323,14 +1340,19 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
             <div id="setting-data-local-storage-clear-cache" className="scroll-mt-6">
               {visibleCacheOptions.map(({ group, titleKey, descriptionKey }) => {
                 const state = cacheChecklist.optionStates[group]
-                const bytes = state.inspection?.size.bytes ?? null
+                const effectiveInspection = getEffectiveCacheInspection(group)
+                const effectiveState =
+                  effectiveInspection && effectiveInspection !== state.inspection
+                    ? { ...state, loading: false, inspection: effectiveInspection }
+                    : state
+                const bytes = effectiveInspection?.size.bytes ?? null
                 const pct = displayTotalBytes > 0 && bytes != null ? Math.round((bytes / displayTotalBytes) * 100) : 0
                 const isRowDisabled =
-                  state.loading ||
+                  effectiveState.loading ||
                   cacheChecklist.cleaning ||
                   (group !== 'legacy_v1' &&
-                    state.inspection?.size.bytes === 0 &&
-                    state.inspection.size.completeness === 'complete')
+                    effectiveInspection?.size.bytes === 0 &&
+                    effectiveInspection.size.completeness === 'complete')
 
                 return (
                   <div key={group} data-testid={`local-storage-cache-${group}`}>
@@ -1348,7 +1370,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
                       <div className="ml-auto flex shrink-0 items-center gap-3">
                         <div className="flex shrink-0 items-baseline justify-end gap-1.5">
                           <span className="flex items-center gap-1 text-[13px] font-medium tabular-nums text-foreground">
-                            {cacheChecklist.renderSize(state)}
+                            {cacheChecklist.renderSize(effectiveState)}
                           </span>
                           <span className="w-8 text-right text-xs tabular-nums text-muted-foreground">
                             {pct >= 1 ? `${pct}%` : ''}

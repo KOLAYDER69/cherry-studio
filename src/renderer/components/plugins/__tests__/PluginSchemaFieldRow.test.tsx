@@ -153,4 +153,61 @@ describe('PluginSchemaSettingsSection', () => {
     expect(screen.getByDisplayValue('/next')).toBeInTheDocument()
     await waitFor(() => expect(requestMock.mock.calls.filter(([r]) => r === 'plugin.settings.get')).toHaveLength(2))
   })
+
+  it('does not revert a newer pending save to the same key when an earlier write fails', async () => {
+    let rejectFirstSave!: (reason: Error) => void
+    let resolveSecondSave!: () => void
+    const firstSave = new Promise<void>((_resolve, reject) => {
+      rejectFirstSave = reject
+    })
+    const secondSave = new Promise<void>((resolve) => {
+      resolveSecondSave = resolve
+    })
+
+    requestMock.mockImplementation((route: string, input?: { value?: unknown }) => {
+      if (route === 'plugin.settings.get') {
+        const callCount = requestMock.mock.calls.filter(([r]) => r === 'plugin.settings.get').length
+        return Promise.resolve(
+          callCount === 1
+            ? { generation: 1, values: { 'worktree.branchPrefix': 'init/' } }
+            : { generation: 1, values: { 'worktree.branchPrefix': 'good/' } }
+        )
+      }
+      if (route === 'plugin.settings.set' && input?.value === 'bad/') return firstSave
+      if (route === 'plugin.settings.set' && input?.value === 'good/') return secondSave
+      return Promise.resolve(undefined)
+    })
+
+    render(
+      <PluginSchemaSettingsSection
+        pluginId="builtin.vcs"
+        schema={[
+          {
+            key: 'worktree.branchPrefix',
+            type: 'string',
+            labelKey: 'settings.worktree.branch_prefix',
+            defaultValue: 'wt/'
+          }
+        ]}
+      />
+    )
+
+    const input = await screen.findByDisplayValue('init/')
+    fireEvent.change(input, { target: { value: 'bad/' } })
+    fireEvent.blur(input)
+    fireEvent.change(input, { target: { value: 'good/' } })
+    fireEvent.blur(input)
+
+    // First write fails while second write is still pending: UI must keep 'good/' and defer recovery read.
+    rejectFirstSave(new Error('oversized'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(screen.getByDisplayValue('good/')).toBeInTheDocument()
+    expect(requestMock.mock.calls.filter(([r]) => r === 'plugin.settings.get')).toHaveLength(1)
+
+    // Once the newer write settles, recovery read runs and preserves 'good/'.
+    resolveSecondSave()
+    await waitFor(() => expect(requestMock.mock.calls.filter(([r]) => r === 'plugin.settings.get')).toHaveLength(2))
+    expect(screen.getByDisplayValue('good/')).toBeInTheDocument()
+  })
 })

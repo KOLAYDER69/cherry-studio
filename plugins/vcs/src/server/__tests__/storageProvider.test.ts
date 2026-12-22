@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 
+import { normalizeCloneDirKey } from '../clone'
 import type { Git } from '../git'
 import { DEFAULT_VCS_SETTINGS } from '../settings'
 import { createVcsStorageProvider } from '../storageProvider'
@@ -277,5 +278,134 @@ describe('createVcsStorageProvider', () => {
     })
     await expect(fs.access(outerRepo)).resolves.toBeUndefined()
     await expect(fs.access(innerRepo)).resolves.toBeUndefined()
+  })
+
+  it('protects an outer clone when a hidden nested clone inside it has a live linked worktree', async () => {
+    const outerRepo = path.join(reposRoot, 'git.example', 'org', 'project')
+    const hiddenInnerRepo = path.join(outerRepo, '.inner')
+    const innerWorktree = path.join(defaultWorktreesRoot, 'hidden-bucket', 'retained-wt')
+    await initCommitRepo(outerRepo)
+    await initCommitRepo(hiddenInnerRepo)
+    await fs.mkdir(path.dirname(innerWorktree), { recursive: true })
+    await execFileAsync('git', ['worktree', 'add', '-b', 'feat/hidden', innerWorktree], { cwd: hiddenInnerRepo })
+
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => DEFAULT_VCS_SETTINGS,
+      logger: logger as never
+    })
+    const ctx = createCallContext()
+
+    const repos = await provider.listRepos(
+      { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+      ctx
+    )
+    expect(repos).toHaveLength(1)
+    expect(repos[0]).toMatchObject({ name: 'project', linkedWorktreeCount: 1, inUse: true })
+
+    await expect(provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT
+    })
+    await expect(fs.access(outerRepo)).resolves.toBeUndefined()
+    await expect(fs.access(hiddenInnerRepo)).resolves.toBeUndefined()
+  })
+
+  it('protects an outer clone during an in-progress nested clone reservation or sibling lock before promotion', async () => {
+    const outerRepo = path.join(reposRoot, 'git.example', 'org', 'project')
+    const pendingChildRepo = path.join(outerRepo, 'child')
+    await initCommitRepo(outerRepo)
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => DEFAULT_VCS_SETTINGS,
+      logger: logger as never
+    })
+    const ctx = createCallContext()
+
+    // Case A: in-memory reservation exists before child destination is promoted onto disk.
+    activeCloneDirs.add(normalizeCloneDirKey(pendingChildRepo))
+    try {
+      const repos = await provider.listRepos(
+        { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+        ctx
+      )
+      expect(repos[0]).toMatchObject({ hasActiveCloneLock: true, inUse: true })
+      await expect(provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+        code: PluginErrorCode.CONFLICT
+      })
+    } finally {
+      activeCloneDirs.clear()
+    }
+
+    // Case B: cross-process live sibling lock file + hidden staging directory.
+    const lockPath = path.join(outerRepo, '.child.cherry-clone.lock')
+    const stagingDir = path.join(outerRepo, '.cherry-clone-abc123')
+    await fs.mkdir(stagingDir, { recursive: true })
+    await fs.writeFile(lockPath, JSON.stringify({ pid: process.pid }))
+    try {
+      const repos = await provider.listRepos(
+        { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+        ctx
+      )
+      expect(repos[0]).toMatchObject({ hasActiveCloneLock: true, inUse: true })
+      await expect(provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+        code: PluginErrorCode.CONFLICT
+      })
+    } finally {
+      await fs.rm(lockPath, { force: true })
+      await fs.rm(stagingDir, { recursive: true, force: true })
+    }
+  })
+
+  it('distinguishes initialized submodules without linked worktrees from submodules with retained linked worktrees', async () => {
+    const subSource = path.join(outsideDir, 'sub-source')
+    const outerRepo = path.join(reposRoot, 'git.example', 'org', 'with-submodule')
+    await initCommitRepo(subSource)
+    await initCommitRepo(outerRepo)
+    await execFileAsync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', subSource, 'deps/sub'], {
+      cwd: outerRepo
+    })
+    await execFileAsync('git', ['commit', '-m', 'add submodule'], { cwd: outerRepo })
+
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => DEFAULT_VCS_SETTINGS,
+      logger: logger as never
+    })
+    const ctx = createCallContext()
+
+    // Initialized submodule with zero linked worktrees must not falsely mark the outer clone as inUse.
+    const unusedRepos = await provider.listRepos(
+      { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+      ctx
+    )
+    expect(unusedRepos[0]).toMatchObject({ name: 'with-submodule', linkedWorktreeCount: 0, inUse: false })
+
+    // Adding a linked worktree to the submodule must protect the outer clone until that worktree is removed.
+    const subCheckout = path.join(outerRepo, 'deps', 'sub')
+    const subWorktree = path.join(defaultWorktreesRoot, 'sub-bucket', 'retained-sub-wt')
+    await fs.mkdir(path.dirname(subWorktree), { recursive: true })
+    await execFileAsync('git', ['worktree', 'add', '-b', 'feat/sub-wt', subWorktree], { cwd: subCheckout })
+
+    const protectedRepos = await provider.listRepos(
+      { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+      ctx
+    )
+    expect(protectedRepos[0]).toMatchObject({ linkedWorktreeCount: 1, inUse: true })
+    await expect(provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT
+    })
+
+    await execFileAsync('git', ['worktree', 'remove', '--force', subWorktree], { cwd: subCheckout })
+    await provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)
+    await expect(fs.access(outerRepo)).rejects.toThrow()
   })
 })

@@ -87,7 +87,9 @@ export interface OrphanedDataInspection {
   appDataOverlapBytes: number
 }
 
-export async function inspectOrphanedDataDetailed(): Promise<OrphanedDataInspection> {
+export async function inspectOrphanedDataDetailed(
+  excludedPaths?: ReadonlySet<string>
+): Promise<OrphanedDataInspection> {
   const [fileReport, knowledgePlan, restorePlan, failedRestorePlan] = await Promise.all([
     application.get('FileManager').inspectOrphanFiles({ bypassSafetyThreshold: true }),
     collectOrphanKnowledgeTargets(),
@@ -101,13 +103,15 @@ export async function inspectOrphanedDataDetailed(): Promise<OrphanedDataInspect
   const knowledgeOutsideAppData = knowledgePlan.targets.filter(
     ({ path: targetPath }) => !isSameOrInside(targetPath, appDataDir)
   )
+  const withExcluded = excludedPaths ? { excludedPaths } : {}
   const [knowledgeInAppDataMeasurement, otherTargetMeasurement] = await Promise.all([
-    measurePaths(knowledgeInAppData.map(({ item, path: targetPath }) => ({ item, path: targetPath }))),
+    measurePaths(knowledgeInAppData.map(({ item, path: targetPath }) => ({ item, path: targetPath, ...withExcluded }))),
     measurePaths(
       [...knowledgeOutsideAppData, ...restorePlan.targets, ...failedRestorePlan.targets].map(
         ({ item, path: targetPath }) => ({
           item,
-          path: targetPath
+          path: targetPath,
+          ...withExcluded
         })
       )
     )
@@ -139,8 +143,8 @@ export async function inspectOrphanedDataDetailed(): Promise<OrphanedDataInspect
   }
 }
 
-export async function inspectOrphanedData(): Promise<CacheCleanupSizeSnapshot> {
-  return (await inspectOrphanedDataDetailed()).snapshot
+export async function inspectOrphanedData(excludedPaths?: ReadonlySet<string>): Promise<CacheCleanupSizeSnapshot> {
+  return (await inspectOrphanedDataDetailed(excludedPaths)).snapshot
 }
 
 async function removeOrphanKnowledgeTarget(target: OrphanKnowledgeTarget): Promise<CleanupStepResult> {

@@ -124,6 +124,7 @@ async function inspectEnvironmentPathStatus(targetPath: string): Promise<'exists
 
 async function hasRecentWorktreeActivity(rootPath: string, cutoffMs: number): Promise<'idle' | 'recent' | 'uncertain'> {
   const stack: string[] = [rootPath]
+  const snapshot: Array<{ entryPath: string; mtimeMs: number; ctimeMs: number; size: number }> = []
   let visited = 0
   while (stack.length > 0) {
     const current = stack.pop()!
@@ -137,6 +138,7 @@ async function hasRecentWorktreeActivity(rootPath: string, cutoffMs: number): Pr
     // Exceeding the scan budget fails closed so ignored files (including inside node_modules) are never auto-deleted.
     if (visited > MAX_ACTIVITY_SCAN_ENTRIES) return 'uncertain'
     if (stats.mtimeMs > cutoffMs) return 'recent'
+    snapshot.push({ entryPath: current, mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs, size: stats.size })
     if (stats.isSymbolicLink() || !stats.isDirectory()) continue
     let entries
     try {
@@ -146,6 +148,23 @@ async function hasRecentWorktreeActivity(rootPath: string, cutoffMs: number): Pr
     }
     for (const entry of entries) {
       stack.push(path.join(current, entry))
+    }
+  }
+  // Re-verify every visited entry so in-place edits performed during pass 1 are caught before release admission.
+  for (const entry of snapshot) {
+    let stats
+    try {
+      stats = await fs.lstat(entry.entryPath)
+    } catch {
+      return 'uncertain'
+    }
+    if (
+      stats.mtimeMs > cutoffMs ||
+      stats.mtimeMs !== entry.mtimeMs ||
+      stats.ctimeMs !== entry.ctimeMs ||
+      stats.size !== entry.size
+    ) {
+      return 'recent'
     }
   }
   return 'idle'
@@ -330,7 +349,9 @@ export class LocalStorageService {
           excludedPaths: new Set([path.resolve(ovmsModelsDir), ...worktreeExcludedPaths])
         }
       ]),
-      cacheCleanupService.inspectWithOverlap(['normal_cache', 'site_data', 'orphaned_data', 'logs', 'legacy_v1'])
+      cacheCleanupService.inspectWithOverlap(['normal_cache', 'site_data', 'orphaned_data', 'logs', 'legacy_v1'], {
+        excludedPaths: worktreeExcludedPaths
+      })
     ])
 
     let cacheBytes = 0
@@ -366,7 +387,8 @@ export class LocalStorageService {
         reposRoot,
         homePath
       },
-      clonedRepos
+      clonedRepos,
+      cacheGroups: cacheInspection.results
     }
   }
 
@@ -581,7 +603,7 @@ export class LocalStorageService {
         }
 
         try {
-          const inspection = await workspaceEnvironmentService.inspectRelease(env.id)
+          const inspection = await workspaceEnvironmentService.inspectRelease(env.id, undefined, { unattended: true })
           if (!inspection.available || inspection.inUse || inspection.risks.length > 0) {
             skippedCount += 1
             continue
@@ -615,7 +637,8 @@ export class LocalStorageService {
           await workspaceEnvironmentService.release(env.id, {
             keepFiles: false,
             force: false,
-            options
+            options,
+            unattended: true
           })
           releasedCount += 1
           freedBytes += measure.bytes

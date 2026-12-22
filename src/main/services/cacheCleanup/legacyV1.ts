@@ -550,14 +550,15 @@ export interface LegacyV1Inspection {
   appDataOverlapBytes: number
 }
 
-export async function inspectLegacyV1Detailed(): Promise<LegacyV1Inspection> {
+export async function inspectLegacyV1Detailed(excludedPaths?: ReadonlySet<string>): Promise<LegacyV1Inspection> {
   const plan = await collectLegacyCleanupPlan()
   const appDataDir = application.getPath('app.userdata.data')
   const inAppData = plan.targets.filter(({ path: targetPath }) => isSameOrInside(targetPath, appDataDir))
   const outsideAppData = plan.targets.filter(({ path: targetPath }) => !isSameOrInside(targetPath, appDataDir))
+  const withExcluded = excludedPaths ? { excludedPaths } : {}
   const [inAppDataMeasurement, outsideMeasurement] = await Promise.all([
-    measurePaths(inAppData.map(({ item, path: targetPath }) => ({ item, path: targetPath }))),
-    measurePaths(outsideAppData.map(({ item, path: targetPath }) => ({ item, path: targetPath })))
+    measurePaths(inAppData.map(({ item, path: targetPath }) => ({ item, path: targetPath, ...withExcluded }))),
+    measurePaths(outsideAppData.map(({ item, path: targetPath }) => ({ item, path: targetPath, ...withExcluded })))
   ])
   const mutationBytes = plan.mutations.reduce((total, mutation) => total + mutation.estimatedBytes, 0)
   return {
@@ -572,8 +573,8 @@ export async function inspectLegacyV1Detailed(): Promise<LegacyV1Inspection> {
   }
 }
 
-export async function inspectLegacyV1(): Promise<CacheCleanupSizeSnapshot> {
-  return (await inspectLegacyV1Detailed()).snapshot
+export async function inspectLegacyV1(excludedPaths?: ReadonlySet<string>): Promise<CacheCleanupSizeSnapshot> {
+  return (await inspectLegacyV1Detailed(excludedPaths)).snapshot
 }
 
 export async function clearLegacyV1(): Promise<CacheCleanupGroupResult> {

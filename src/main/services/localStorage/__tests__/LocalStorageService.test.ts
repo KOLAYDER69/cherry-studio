@@ -302,13 +302,10 @@ describe('LocalStorageService', () => {
     expect(byKey.dependencies).toBe(440) // 280 + 70 + 90
     expect(byKey.cache_logs).toBe(175)
     expect(overview.clonedRepos[0].boundEnvironmentCount).toBe(2)
-    expect(cacheInspectWithOverlapMock).toHaveBeenCalledWith([
-      'normal_cache',
-      'site_data',
-      'orphaned_data',
-      'logs',
-      'legacy_v1'
-    ])
+    expect(cacheInspectWithOverlapMock).toHaveBeenCalledWith(
+      ['normal_cache', 'site_data', 'orphaned_data', 'logs', 'legacy_v1'],
+      { excludedPaths: expect.any(Set) }
+    )
   })
 
   it('delegates orphan and repo removal through the storage provider with reservation and domain error mapping', async () => {
@@ -569,15 +566,16 @@ describe('LocalStorageService', () => {
     await fs.utimes(path.join(recentMtimePath, 'b.bin'), recentDate, recentDate)
     await fs.utimes(recentMtimePath, recentDate, recentDate)
 
+    // Place the failing candidate before the eligible succeeding candidate to prove the loop does not break early.
     listUnreferencedMock.mockReturnValue([
-      { id: 'env-safe', path: expiredSafePath, createdAt: oldIso, updatedAt: oldIso },
+      { id: 'env-fail', path: expiredFailPath, createdAt: oldIso, updatedAt: oldIso },
       { id: 'env-recent-mtime', path: recentMtimePath, createdAt: oldIso, updatedAt: oldIso },
       { id: 'env-missing', path: missingPath, createdAt: oldIso, updatedAt: oldIso },
       { id: 'env-risky', path: expiredRiskyPath, createdAt: oldIso, updatedAt: oldIso },
       { id: 'env-in-use', path: expiredInUsePath, createdAt: oldIso, updatedAt: oldIso },
       { id: 'env-unavailable', path: expiredUnavailablePath, createdAt: oldIso, updatedAt: oldIso },
       { id: 'env-symlink', path: symlinkPath, createdAt: oldIso, updatedAt: oldIso },
-      { id: 'env-fail', path: expiredFailPath, createdAt: oldIso, updatedAt: oldIso }
+      { id: 'env-safe', path: expiredSafePath, createdAt: oldIso, updatedAt: oldIso }
     ])
 
     inspectReleaseMock.mockImplementation((id: string) => {
@@ -617,10 +615,122 @@ describe('LocalStorageService', () => {
       freedBytes: 120
     })
     expect(releaseMock).toHaveBeenCalledTimes(2)
-    expect(releaseMock).toHaveBeenCalledWith('env-safe', {
+    expect(releaseMock).toHaveBeenNthCalledWith(1, 'env-fail', {
       keepFiles: false,
       force: false,
-      options: { deleteBranch: true }
+      options: { deleteBranch: true },
+      unattended: true
     })
+    expect(releaseMock).toHaveBeenNthCalledWith(2, 'env-safe', {
+      keepFiles: false,
+      force: false,
+      options: { deleteBranch: true },
+      unattended: true
+    })
+  })
+
+  it('catches an in-place edit to an already-visited file during the final activity scan', async () => {
+    const now = Date.UTC(2026, 11, 21, 0, 0, 0)
+    const oldDate = new Date(now - 20 * 24 * 60 * 60 * 1000)
+    const recentDate = new Date(now - 2 * 24 * 60 * 60 * 1000)
+    const oldIso = oldDate.toISOString()
+
+    const envDir = path.join(worktreesRoot, 'b', 'edited-during-final-scan')
+    const fileA = path.join(envDir, 'a.bin')
+    const fileZ = path.join(envDir, 'z.bin')
+    await writeSizedFile(fileA, 32)
+    await writeSizedFile(fileZ, 32)
+    await fs.utimes(fileA, oldDate, oldDate)
+    await fs.utimes(fileZ, oldDate, oldDate)
+    await fs.utimes(envDir, oldDate, oldDate)
+
+    listUnreferencedMock.mockReturnValue([{ id: 'env-race', path: envDir, createdAt: oldIso, updatedAt: oldIso }])
+    inspectReleaseMock.mockResolvedValueOnce({
+      available: true,
+      inUse: false,
+      pluginId: 'test.storage',
+      risks: [],
+      options: []
+    })
+
+    const originalLstat = fs.lstat.bind(fs)
+    let touched = false
+    const lstatSpy = vi.spyOn(fs, 'lstat').mockImplementation(async (targetPath, ...rest) => {
+      const result = await originalLstat(targetPath, ...rest)
+      // Once inspectRelease ran, mutate the already-visited sibling while pass 1 visits the remaining file.
+      if (
+        !touched &&
+        inspectReleaseMock.mock.calls.length > 0 &&
+        path.resolve(String(targetPath)) === path.resolve(fileZ)
+      ) {
+        touched = true
+        await fs.utimes(fileA, recentDate, recentDate)
+      }
+      return result
+    })
+
+    try {
+      const result = await service.sweepExpiredEnvironments(14, now)
+      expect(result.releasedCount).toBe(0)
+      expect(result.skippedCount).toBe(1)
+      expect(releaseMock).not.toHaveBeenCalled()
+    } finally {
+      lstatSpy.mockRestore()
+    }
+  })
+
+  it('excludes canonical worktree paths when app.userdata.data is symlink-aliased and forwards exclusions to cache inspection', async () => {
+    const aliasUserData = path.join(outsideDir, 'alias-user-data')
+    await fs.symlink(appUserData, aliasUserData)
+    const customInCanonicalData = path.join(appDataDir, 'custom-wt')
+    await writeSizedFile(path.join(appDataDir, 'db.sqlite'), 500)
+    await writeSizedFile(path.join(customInCanonicalData, 'checkout.bin'), 200)
+
+    const prevImpl = getPathMock.getMockImplementation()!
+    getPathMock.mockImplementation((key: string) => {
+      if (key === 'app.userdata.data') return path.join(aliasUserData, 'Data')
+      return prevImpl(key)
+    })
+
+    const cacheResults = [
+      {
+        group: 'normal_cache' as const,
+        size: { bytes: 0, accuracy: 'estimated' as const, completeness: 'complete' as const }
+      },
+      {
+        group: 'site_data' as const,
+        size: { bytes: 0, accuracy: 'exact' as const, completeness: 'complete' as const }
+      },
+      { group: 'logs' as const, size: { bytes: 0, accuracy: 'exact' as const, completeness: 'complete' as const } },
+      {
+        group: 'orphaned_data' as const,
+        size: { bytes: 0, accuracy: 'exact' as const, completeness: 'complete' as const }
+      },
+      {
+        group: 'legacy_v1' as const,
+        size: { bytes: 0, accuracy: 'estimated' as const, completeness: 'complete' as const }
+      }
+    ]
+    cacheInspectWithOverlapMock.mockResolvedValueOnce({ results: cacheResults, appDataOverlapBytes: 0 })
+    listAllActiveWithDetailsMock.mockReturnValue([
+      {
+        id: 'env-alias-appdata',
+        name: 'wt',
+        path: customInCanonicalData,
+        pluginId: 'test.storage',
+        provisionerId: 'wt',
+        workspacePath: null,
+        boundSessions: []
+      }
+    ])
+
+    const overview = await service.inspectOverview()
+    const byKey = Object.fromEntries(overview.categories.map((c) => [c.key, c.bytes]))
+    expect(byKey.worktrees).toBe(200)
+    expect(byKey.app_data).toBe(500)
+    expect(overview.cacheGroups).toEqual(cacheResults)
+    const callArgs = cacheInspectWithOverlapMock.mock.calls.at(-1)
+    expect(callArgs?.[1]?.excludedPaths).toBeInstanceOf(Set)
+    expect(callArgs?.[1]?.excludedPaths?.has(path.resolve(customInCanonicalData))).toBe(true)
   })
 })

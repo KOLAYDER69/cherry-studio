@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 import { WorkspaceEnvironmentReleaseOptionSchema, WorkspaceEnvironmentReleaseRiskSchema } from '../ipc/schemas/agent'
+import { CACHE_CLEANUP_GROUPS, CACHE_CLEANUP_SIZE_ACCURACIES, CACHE_CLEANUP_SIZE_COMPLETENESS } from './cacheCleanup'
 
 export const LOCAL_STORAGE_CATEGORY_KEYS = [
   'worktrees',
@@ -51,7 +52,19 @@ export const LocalStorageOverviewSchema = z.object({
     reposRoot: z.string(),
     homePath: z.string()
   }),
-  clonedRepos: z.array(LocalStorageClonedRepoSchema)
+  clonedRepos: z.array(LocalStorageClonedRepoSchema),
+  cacheGroups: z
+    .array(
+      z.object({
+        group: z.enum(CACHE_CLEANUP_GROUPS),
+        size: z.object({
+          bytes: z.number().int().nonnegative().nullable(),
+          accuracy: z.enum(CACHE_CLEANUP_SIZE_ACCURACIES),
+          completeness: z.enum(CACHE_CLEANUP_SIZE_COMPLETENESS)
+        })
+      })
+    )
+    .optional()
 })
 export type LocalStorageOverview = z.infer<typeof LocalStorageOverviewSchema>
 

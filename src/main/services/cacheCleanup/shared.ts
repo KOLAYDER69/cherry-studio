@@ -73,6 +73,18 @@ async function pathHasSymlinkedOwnedSegment(targetPath: string): Promise<boolean
   return false
 }
 
+async function canonicalizeExcludedPaths(excludedPaths?: ReadonlySet<string>): Promise<ReadonlySet<string>> {
+  if (!excludedPaths || excludedPaths.size === 0) return new Set()
+  const normalized = new Set<string>()
+  for (const rawPath of excludedPaths) {
+    const resolved = path.resolve(rawPath)
+    normalized.add(resolved)
+    const canonical = await fs.realpath(resolved).catch(() => resolved)
+    normalized.add(canonical)
+  }
+  return normalized
+}
+
 async function measurePath(
   targetPath: string,
   item: string,
@@ -107,13 +119,18 @@ async function measurePath(
     return { bytes: stats.size, issues: [] }
   }
 
+  const inspectionPath = nested ? resolvedPath : await fs.realpath(targetPath).catch(() => resolvedPath)
+  if (!nested && excludedPaths.has(inspectionPath)) {
+    return { bytes: 0, issues: [] }
+  }
+
   if (!stats.isDirectory()) {
     return { bytes: stats.size, issues: [] }
   }
 
   let entries
   try {
-    entries = await fs.readdir(targetPath)
+    entries = await fs.readdir(inspectionPath)
   } catch (error) {
     signal?.throwIfAborted()
     logger.warn('Failed to read cleanup target directory', { item, path: targetPath, error })
@@ -123,7 +140,7 @@ async function measurePath(
 
   const result: SizeMeasurement = { bytes: 0, issues: [] }
   for (const entry of entries) {
-    const child = await measurePath(path.join(targetPath, entry), item, excludedPaths, true, signal)
+    const child = await measurePath(path.join(inspectionPath, entry), item, excludedPaths, true, signal)
     result.bytes += child.bytes
     result.issues.push(...child.issues)
   }
@@ -159,16 +176,20 @@ export async function measurePaths(
   const uniqueTargets = new Map<string, (typeof targets)[number]>()
   for (const target of targets) {
     const resolvedPath = path.resolve(target.path)
-    if (!uniqueTargets.has(resolvedPath)) {
-      uniqueTargets.set(resolvedPath, target)
+    const stats = await fs.lstat(resolvedPath).catch(() => null)
+    const dedupeKey =
+      stats && !stats.isSymbolicLink() ? await fs.realpath(resolvedPath).catch(() => resolvedPath) : resolvedPath
+    if (!uniqueTargets.has(dedupeKey)) {
+      uniqueTargets.set(dedupeKey, target)
     }
   }
 
   return mergeMeasurements(
     await Promise.all(
-      [...uniqueTargets.values()].map(({ item, path: targetPath, excludedPaths }) =>
-        measurePath(targetPath, item, excludedPaths, false, signal)
-      )
+      [...uniqueTargets.values()].map(async ({ item, path: targetPath, excludedPaths }) => {
+        const canonicalExclusions = await canonicalizeExcludedPaths(excludedPaths)
+        return measurePath(targetPath, item, canonicalExclusions, false, signal)
+      })
     )
   )
 }

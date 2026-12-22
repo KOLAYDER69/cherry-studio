@@ -212,7 +212,8 @@ export class WorkspaceEnvironmentService {
   /** `excludeSessionId` is a session about to be deleted, so it does not count as using the environment. */
   async inspectRelease(
     environmentId: string,
-    excludeSessionId?: string
+    excludeSessionId?: string,
+    inspectOptions?: { readonly unattended?: boolean }
   ): Promise<WorkspaceEnvironmentReleaseInspection> {
     const environment = this.getUnreleased(environmentId)
     const inUse =
@@ -229,11 +230,16 @@ export class WorkspaceEnvironmentService {
       return unavailable
     }
     try {
-      const { risks, options } = await application
-        .get('PluginRegistryService')
-        .runPluginOperation(pluginId, (ctx) =>
-          resolved.provider.inspectRelease({ path: environment.path, state: state.value }, ctx)
+      const { risks, options } = await application.get('PluginRegistryService').runPluginOperation(pluginId, (ctx) =>
+        resolved.provider.inspectRelease(
+          {
+            path: environment.path,
+            state: state.value,
+            ...(inspectOptions?.unattended !== undefined ? { unattended: inspectOptions.unattended } : {})
+          },
+          ctx
         )
+      )
       return { available: true, inUse, pluginId, risks: [...risks], options: [...options] }
     } catch (error) {
       if (error instanceof PluginError && error.code === PluginErrorCode.UNAVAILABLE) {
@@ -255,6 +261,7 @@ export class WorkspaceEnvironmentService {
       readonly force: boolean
       readonly options: Readonly<Record<string, boolean>>
       readonly confirmedRisks?: readonly WorkspaceEnvironmentReleaseRisk[]
+      readonly unattended?: boolean
     }
   ): Promise<void> {
     const releaseReservation = agentWorkspaceEnvironmentService.acquireReleaseReservation(environmentId)
@@ -292,7 +299,14 @@ export class WorkspaceEnvironmentService {
         try {
           await registry.runPluginOperation(pluginId, async (ctx) => {
             if (!input.force || input.confirmedRisks !== undefined) {
-              const { risks } = await resolved.provider.inspectRelease({ path: environment.path, state }, ctx)
+              const { risks } = await resolved.provider.inspectRelease(
+                {
+                  path: environment.path,
+                  state,
+                  ...(input.unattended !== undefined ? { unattended: input.unattended } : {})
+                },
+                ctx
+              )
               const confirmed =
                 input.force &&
                 (input.confirmedRisks === undefined || areReleaseRisksConfirmed(risks, input.confirmedRisks))
@@ -301,7 +315,13 @@ export class WorkspaceEnvironmentService {
               }
             }
             await resolved.provider.release(
-              { path: environment.path, state, force: input.force, options: input.options },
+              {
+                path: environment.path,
+                state,
+                force: input.force,
+                options: input.options,
+                ...(input.unattended !== undefined ? { unattended: input.unattended } : {})
+              },
               ctx
             )
           })

@@ -70,7 +70,12 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
     ctx: CallContext
   ): Promise<void>
   inspectRelease(
-    input: { readonly path: string; readonly state: TState },
+    input: {
+      readonly path: string
+      readonly state: TState
+      /** When true, unattended callers should conservatively treat ignored/untracked files as release risks. */
+      readonly unattended?: boolean
+    },
     ctx: CallContext
   ): Promise<{
     readonly risks: readonly WorkspaceEnvironmentReleaseRisk[]
@@ -85,6 +90,8 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
       readonly state: TState
       readonly force: boolean
       readonly options: Readonly<Record<string, boolean>>
+      /** When true, unattended callers should re-verify no uncommitted or ignored files remain before deleting. */
+      readonly unattended?: boolean
     },
     ctx: CallContext
   ): Promise<void>

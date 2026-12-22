@@ -977,4 +977,17 @@ describe('CacheCleanupService', () => {
     expect(orphanResult?.size.bytes).toBe(41) // 25 + 10 + 6
     expect(appDataOverlapBytes).toBe(35) // 25 (Data/Files) + 10 (Data/KnowledgeBase), excludes Data.restore (6)
   })
+
+  it('excludes canonical worktree paths inside feature.trace during inspectWithOverlap', async () => {
+    const customWt = path.join(tracePath, 'custom-wt')
+    await writeTestFile(path.join(tracePath, 'trace.log'), '1234567890') // 10 bytes
+    await writeTestFile(path.join(customWt, 'checkout.bin'), '12345678901234567890') // 20 bytes
+    const canonicalCustomWt = await fs.realpath(customWt)
+
+    const { results } = await cacheCleanupService.inspectWithOverlap(['normal_cache'], {
+      excludedPaths: new Set([canonicalCustomWt])
+    })
+    const normalCache = results.find((r) => r.group === 'normal_cache')
+    expect(normalCache?.size.bytes).toBe(10)
+  })
 })

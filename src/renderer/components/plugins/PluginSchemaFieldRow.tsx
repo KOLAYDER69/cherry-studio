@@ -272,7 +272,13 @@ export function PluginSchemaSettingsSection({
   const { t: tApp } = useTranslation()
   const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
   const currentSettings = useRef(settings)
-  const localEdits = useRef({ drafts: new Set<string>(), saves: 0, revision: 0 })
+  const localEdits = useRef({
+    drafts: new Set<string>(),
+    saves: 0,
+    revision: 0,
+    keyRevisions: new Map<string, number>(),
+    needsReload: false
+  })
   const loadRequestIdRef = useRef(0)
   const aliveRef = useRef(true)
 
@@ -285,7 +291,13 @@ export function PluginSchemaSettingsSection({
 
   const applySettings = useCallback((next: OutputFor<'plugin.settings.get'> | null) => {
     if (next?.generation !== currentSettings.current?.generation) {
-      localEdits.current = { drafts: new Set<string>(), saves: 0, revision: 0 }
+      localEdits.current = {
+        drafts: new Set<string>(),
+        saves: 0,
+        revision: 0,
+        keyRevisions: new Map<string, number>(),
+        needsReload: false
+      }
     }
     currentSettings.current = next
     setSettings(next)
@@ -345,7 +357,8 @@ export function PluginSchemaSettingsSection({
       const hasPrevValue = Object.prototype.hasOwnProperty.call(prevValues, key)
       const prevValue = prevValues[key]
       const edits = localEdits.current
-      edits.revision += 1
+      const writeRevision = ++edits.revision
+      edits.keyRevisions.set(key, writeRevision)
       edits.saves += 1
       applySettings({ ...snapshot, values: { ...prevValues, [key]: nextValue } })
       let failed = false
@@ -354,7 +367,13 @@ export function PluginSchemaSettingsSection({
         onSettingSaved?.(key, nextValue)
       } catch (error) {
         failed = true
-        if (aliveRef.current && currentSettings.current?.generation === generation) {
+        edits.needsReload = true
+        if (
+          aliveRef.current &&
+          currentSettings.current?.generation === generation &&
+          edits.keyRevisions.get(key) === writeRevision &&
+          Object.is(currentSettings.current.values[key], nextValue)
+        ) {
           const nextValues = { ...currentSettings.current.values }
           if (hasPrevValue) nextValues[key] = prevValue
           else delete nextValues[key]
@@ -363,7 +382,10 @@ export function PluginSchemaSettingsSection({
         toast.error(error instanceof Error ? error.message : String(error))
       } finally {
         edits.saves = Math.max(0, edits.saves - 1)
-        if (failed && aliveRef.current) void loadSettings()
+        if (edits.saves === 0 && (failed || edits.needsReload) && aliveRef.current) {
+          edits.needsReload = false
+          void loadSettings()
+        }
       }
     },
     [applySettings, disabled, loadSettings, onSettingSaved, pluginId]

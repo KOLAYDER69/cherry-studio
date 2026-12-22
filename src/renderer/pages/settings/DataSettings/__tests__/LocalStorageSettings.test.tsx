@@ -620,4 +620,33 @@ describe('LocalStorageSettings', () => {
       expect(within(logsRow).queryByText('settings.data.clear_cache.calculating')).not.toBeInTheDocument()
     })
   })
+
+  it('prefers non-overlapping overview.cacheGroups over raw app.cache_cleanup.inspect bytes', async () => {
+    const previousImpl = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((route: string, input?: unknown) => {
+      if (route === 'app.local_storage.inspect_overview') {
+        return Promise.resolve({
+          ...mockOverview,
+          cacheGroups: [
+            { group: 'normal_cache', size: { bytes: 200, accuracy: 'estimated', completeness: 'complete' } },
+            { group: 'site_data', size: { bytes: 0, accuracy: 'estimated', completeness: 'complete' } },
+            { group: 'orphaned_data', size: { bytes: 0, accuracy: 'exact', completeness: 'complete' } },
+            { group: 'logs', size: { bytes: 0, accuracy: 'exact', completeness: 'complete' } },
+            { group: 'legacy_v1', size: { bytes: 0, accuracy: 'estimated', completeness: 'complete' } }
+          ]
+        })
+      }
+      return previousImpl(route, input)
+    })
+
+    render(<LocalStorageSettings />)
+    await waitFor(() => {
+      const normalRow = screen.getByTestId('local-storage-cache-normal_cache')
+      expect(normalRow.textContent).toContain('200 B')
+    })
+    const overviewSection = document.getElementById('setting-data-local-storage-overview')!
+    expect(
+      overviewSection.querySelector('[title="settings.data.clear_cache.options.normal_cache.title: 200 B"]')
+    ).not.toBeNull()
+  })
 })

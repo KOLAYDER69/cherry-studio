@@ -17,18 +17,21 @@ import { issue, resultFromSteps, toSizeSnapshot } from './shared'
 
 const logger = loggerService.withContext('CacheCleanup')
 
-async function inspectGroup(group: CacheCleanupGroup): Promise<CacheCleanupGroupInspection> {
+async function inspectGroup(
+  group: CacheCleanupGroup,
+  excludedPaths?: ReadonlySet<string>
+): Promise<CacheCleanupGroupInspection> {
   try {
     const size =
       group === 'normal_cache'
-        ? await inspectNormalCache()
+        ? await inspectNormalCache(excludedPaths)
         : group === 'site_data'
-          ? await inspectSiteData()
+          ? await inspectSiteData(excludedPaths)
           : group === 'orphaned_data'
-            ? await inspectOrphanedData()
+            ? await inspectOrphanedData(excludedPaths)
             : group === 'logs'
-              ? await inspectLogs()
-              : await inspectLegacyV1()
+              ? await inspectLogs(excludedPaths)
+              : await inspectLegacyV1(excludedPaths)
     return { group, size }
   } catch (error) {
     logger.error('Unexpected cache cleanup inspection failure', { group, error })
@@ -41,7 +44,7 @@ async function inspectGroup(group: CacheCleanupGroup): Promise<CacheCleanupGroup
 
 async function inspectCacheCleanup(groups: CacheCleanupGroup[]): Promise<CacheCleanupInspection> {
   return {
-    results: await Promise.all(groups.map(inspectGroup))
+    results: await Promise.all(groups.map((group) => inspectGroup(group)))
   }
 }
 
@@ -75,15 +78,19 @@ class CacheCleanupService {
 
   /** Inspects groups in one pass and reports bytes from orphaned/legacy targets located under `app.userdata.data`. */
   public async inspectWithOverlap(
-    groups: CacheCleanupGroup[]
+    groups: CacheCleanupGroup[],
+    options?: { readonly excludedPaths?: ReadonlySet<string> }
   ): Promise<{ results: CacheCleanupGroupInspection[]; appDataOverlapBytes: number }> {
+    const excludedPaths = options?.excludedPaths
     let appDataOverlapBytes = 0
     const results = await Promise.all(
       groups.map(async (group): Promise<CacheCleanupGroupInspection> => {
-        if (group !== 'orphaned_data' && group !== 'legacy_v1') return inspectGroup(group)
+        if (group !== 'orphaned_data' && group !== 'legacy_v1') return inspectGroup(group, excludedPaths)
         try {
           const detailed =
-            group === 'orphaned_data' ? await inspectOrphanedDataDetailed() : await inspectLegacyV1Detailed()
+            group === 'orphaned_data'
+              ? await inspectOrphanedDataDetailed(excludedPaths)
+              : await inspectLegacyV1Detailed(excludedPaths)
           appDataOverlapBytes += detailed.appDataOverlapBytes
           return { group, size: detailed.snapshot }
         } catch (error) {
