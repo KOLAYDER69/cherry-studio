@@ -20,10 +20,10 @@ export function agentSessionForkAvailability(
         : 'unsupported_checkpoint'
   if (failure) return { visible: true, enabled: false, reason: agentSessionForkReasonLabel(t, failure) }
   if (!availability) return { visible: true, enabled: false }
-  if (availability.enabled === true) return { visible: true, enabled: true }
+  if (availability.enabled !== false) return { visible: true, enabled: true }
   return {
     visible: true,
-    enabled: availability.enabled === null,
+    enabled: false,
     reason: agentSessionForkReasonLabel(t, availability.reason)
   }
 }

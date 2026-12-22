@@ -14,6 +14,59 @@ describe('Claude fork availability', () => {
     vi.restoreAllMocks()
     if (directory) await rm(directory, { recursive: true, force: true })
   })
+  async function history() {
+    directory = await mkdtemp(path.join(tmpdir(), 'claude-probe-'))
+    const project = path.join(directory, 'projects', 'project')
+    await mkdir(project, { recursive: true })
+    const sessionId = randomUUID()
+    const checkpoint = {
+      runtime: 'claude-code' as const,
+      runtimeSessionId: sessionId,
+      messageUuid: randomUUID(),
+      configDir: directory
+    }
+    const earlier = { ...checkpoint, messageUuid: randomUUID() }
+    const assistant = (uuid: string) => JSON.stringify({ type: 'assistant', uuid }) + '\n'
+    return {
+      file: path.join(project, `${sessionId}.jsonl`),
+      first: assistant(earlier.messageUuid),
+      last: assistant(checkpoint.messageUuid),
+      candidate: { messageId: 'selected', checkpoint, checkpoints: [earlier, checkpoint], cwd: directory }
+    }
+  }
+
+  it.each([
+    ['LF', '', '\n'],
+    ['CRLF', '', '\r\n'],
+    ['whitespace', '', '\t  \n'],
+    ['leading', '\n', ''],
+    ['consecutive', '', '\n\n']
+  ])('accepts %s blank lines like the fork reader', async (_, leading, gap) => {
+    const { file, first, last, candidate } = await history()
+    await writeFile(file, leading + first + gap + last)
+    expect((await probeClaudeFork([candidate])).get(candidate.messageId)).toEqual({ enabled: true })
+  })
+
+  it('rejects replacements only before inherited checkpoints and checks missing ancestors first', async () => {
+    const { file, first, last, candidate } = await history()
+    const replacement = '{"type":"content-replacement","replacements":[]}\n'
+    await writeFile(file, replacement + first + last)
+    const result = await probeClaudeFork([
+      candidate,
+      { ...candidate, messageId: 'alone', checkpoints: [candidate.checkpoint] },
+      {
+        ...candidate,
+        messageId: 'missing',
+        checkpoints: [...candidate.checkpoints, { ...candidate.checkpoint, messageUuid: randomUUID() }]
+      }
+    ])
+    expect(result.get('alone')).toEqual({ enabled: true })
+    expect(result.get('missing')).toEqual({ enabled: false, reason: 'history_changed' })
+    expect(result.get(candidate.messageId)).toEqual({ enabled: false, reason: 'unsupported_checkpoint' })
+    await writeFile(file, first + replacement + last)
+    expect((await probeClaudeFork([candidate])).get(candidate.messageId)).toEqual({ enabled: true })
+  })
+
   it.each([50, 200])('reads a shared file twice for %i candidates and preserves it', async (count) => {
     directory = await mkdtemp(path.join(tmpdir(), 'claude-probe-'))
     const project = path.join(directory, 'projects', 'project')

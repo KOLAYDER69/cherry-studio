@@ -132,11 +132,15 @@ export async function probeClaudeFork(
       const boundaries = new Map<string, number>()
       const seen = new Map<string, number>()
       let start = 0
+      let firstReplacement = Infinity
       let parseError: unknown
       for (let end = bytes.indexOf(10); end >= 0; end = bytes.indexOf(10, start)) {
         try {
-          const entry = JSON.parse(bytes.toString('utf8', start, end)) as SessionStoreEntry
+          const line = bytes.toString('utf8', start, end)
           start = end + 1
+          if (line.trim().length === 0) continue
+          const entry = JSON.parse(line) as SessionStoreEntry
+          if (entry.type === 'content-replacement' && firstReplacement === Infinity) firstReplacement = start
           if (entry.type === 'assistant' && !entry.isSidechain && entry.uuid && !seen.has(entry.uuid))
             seen.set(entry.uuid, start)
           for (const { candidate, checkpoint } of group)
@@ -168,13 +172,24 @@ export async function probeClaudeFork(
             })
           if (!bytes.subarray(0, boundary).equals(current.subarray(0, boundary)))
             throw new AgentSessionForkError('history_changed')
-          for (const ancestor of candidate.checkpoints.map(parseClaudeForkCheckpoint)) {
+          const ancestors = candidate.checkpoints.map(parseClaudeForkCheckpoint)
+          for (const ancestor of ancestors) {
             if (
               ancestor.runtimeSessionId !== checkpoint.runtimeSessionId ||
               (seen.get(ancestor.messageUuid) ?? Infinity) > boundary
             )
               throw new AgentSessionForkError('history_changed')
           }
+          // The SDK moves replacements to the tail, so an inherited prefix would lose them.
+          if (
+            firstReplacement < boundary &&
+            ancestors.some(
+              (ancestor) =>
+                ancestor.messageUuid !== checkpoint.messageUuid &&
+                firstReplacement < (seen.get(ancestor.messageUuid) ?? 0)
+            )
+          )
+            throw new AgentSessionForkError('unsupported_checkpoint')
           results.set(candidate.messageId, { enabled: true })
         } catch (error) {
           failed(candidate.messageId, error)

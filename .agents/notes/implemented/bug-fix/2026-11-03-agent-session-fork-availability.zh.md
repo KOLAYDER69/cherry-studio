@@ -10,9 +10,13 @@ Issue #23361 中，Fork 入口可以点击，却注定失败：`legacy_history`�
 
 ## 决策
 
-主进程只读探针返回三态：可用、不可用并附带既有原因，或未知。`ai.agent.session.fork_availability` 每批最多接收 200 个候选，去重并保持输入顺序。它复用抽出的 `prepareForkSource`，即真实 Fork 的只读准备流程。Claude 和 Pi 在内存中比较两次读取，校验已提交前缀，同时允许后缀追加；Pi 在裁剪后的保留路径上校验祖先。存在迁移 marker 时返回未知，且不触发迁移。
+主进程只读探针返回可用、附带既有原因的不可用或未知。每次 `ai.agent.session.fork_availability` 请求最多接收 200 个候选，按输入顺序去重，并复用真实 Fork 的 `prepareForkSource` 和 `prepareForkGroup`。
 
-渲染层 hook 由事件驱动重验，不轮询，请求期限为三秒。未知状态仍允许点击，以保持现有操作能力，并给出 `operation_failed` 解释。真实 Fork 的契约、失败原因、持久化与 publication 保持不变。
+Claude 探针跳过 JSONL 空白行，比较两次读取的已提交前缀，允许在末尾追加内容。若更早的继承检查点之前已有 `content-replacement`，SDK 会将其移至末尾，导致继承前缀丢失该记录。探针先检查 `history_changed`，再对这种情况返回 `unsupported_checkpoint`。
+
+`pi-durable` 用 `DurableForkCheckpointSchema` 校验检查点，要求后端和会话一致。探针通过 `openDurableStorage(store, 'ro')` 只读打开存储，用 `storage.conversation` 确认会话存在，再用限定会话范围的 `storage.entry` 检查所选条目及祖先是否可见。已绑定的存储文件或会话缺失时返回 `history_missing`，条目不可见或晚于所选条目时返回 `history_changed`。存储暂时不可读时，未判定的候选保持未知。
+
+渲染层按事件重验，每次请求限时三秒。未知状态允许点击，不显示禁用原因。点击后由真实 Fork 报告失败。消息菜单或对话框提交失败后会重新探测，取消除外。真实 Fork 契约、失败原因、持久化和发布语义保持不变。
 
 ## 考虑过的替代方案
 
@@ -20,12 +24,12 @@ Issue #23361 中，Fork 入口可以点击，却注定失败：`legacy_history`�
 - 在 `ai.agent.session.fork` 上增加 `dryRun` 会改变既有契约。
 - 渲染层从公开消息的 anchor 自行计算不可行：`publicMessageData` 已剔除 anchor，已提交前缀的校验也必须读取原生文件。
 - 固定每五秒轮询会反复重读整个文件，成本不可接受。
-- 对所有未知状态禁用 Fork 会让一次探针故障全局禁用入口，并挡住退役历史迁移现有的恢复路径。
+- 禁用所有未知项会让一次探针故障阻止原本可成功的 Fork。
 - 原生菜单解释行留待后续处理；展示限制见下文。
 
 ## 影响
 
-冷启动的新页面会重读该页涉及的原生文件；正常路径下每个文件读取两次内容。跨请求缓存留作后续工作。
+每批请求内，Claude 通常对每个文件读取两次，Pi 按后端共享只读存储并按会话缓存条目可见性。请求之间不共享缓存。
 
 没有用户交互时，外部修复不会自动反映；下一次窗口 focus、消息事件或新页面会触发重验。
 
@@ -33,9 +37,7 @@ Issue #23361 中，Fork 入口可以点击，却注定失败：`legacy_history`�
 
 ## 验证
 
-- Regression — `src/shared/ipc/schemas/__tests__/ai.test.ts`：shared schema 测试套件 21 项通过。
-- Regression — `src/main/ipc/handlers/__tests__/ai.test.ts`、`src/main/ai/agentSession/fork/__tests__/availability.test.ts`、`src/main/ai/runtime/claudeCode/__tests__/claudeForkAvailability.test.ts` 和 `src/main/ai/runtime/__tests__/registerDrivers.test.ts`：73 项通过；`src/main/data/services/__tests__/AgentSessionMessageService.test.ts`、`src/main/ai/agentSession/fork/__tests__/publication.test.ts` 和 `src/main/ai/runtime/claudeCode/__tests__/ClaudeCodeRuntimeDriver.test.ts`：200 项消费者测试通过。
-- Regression — `src/main/ai/runtime/pi/__tests__/piForkAvailability.test.ts`、`src/main/ai/runtime/pi/PiRuntimeConnection.sdkContract.test.ts`、`src/main/ai/runtime/pi/__tests__/retiredSessionHistory.test.ts` 和 `src/main/ai/runtime/__tests__/registerDrivers.test.ts`：49 项通过。
-- Regression — `src/renderer/pages/agents/messages/__tests__/agentSessionFork.test.ts`、`src/renderer/pages/agents/messages/__tests__/useAgentSessionForkAvailability.test.tsx`、`src/renderer/pages/agents/messages/__tests__/agentMessageListAdapter.test.tsx` 和 `src/renderer/components/chat/messages/frame/__tests__/messageMenuBarActions.test.tsx`：75 项通过；后续 hook 改动后，前三个文件的 37 项通过。
-- Regression — 此前限定范围的 Node 和渲染层类型检查、ESLint、Oxlint、Oxfmt 检查通过；E2E 项目类型检查仍报告两个本 spec 之外的 `ReadableStream` 错误。
-- Regression — `tests/e2e/smoke/agentSessionForkAvailability.test.ts`：用户本机 Electron 实测观察到可用 → 移除 Pi 原生 JSONL 后灰显并显示真实 tooltip → 恢复后重新可用；点击 Fork 确实创建了子会话并跳转。本次文档阶段未重跑收紧后的断言。
+- 回归验证 — 共享 IPC schema 测试集（`src/shared/ipc/schemas/__tests__/ai.test.ts`）通过 34 项测试。
+- 回归验证 — 主进程六个测试集通过 124 项测试，覆盖 IPC、源会话准备、驱动注册、Claude 探测与执行以及 `src/main/ai/runtime/piDurable/__tests__/piForkAvailability.test.ts`。Claude 用例覆盖五种空白行布局、替换记录顺序和祖先缺失。
+- 回归验证 — `src/renderer/pages/agents/messages/__tests__/` 下覆盖 Fork 判定、重验和消息适配器的三个渲染层测试集通过 59 项测试。对话框和消息菜单动作测试集通过 49 项测试，包括失败和取消路径。
+- 回归验证 — 在 macOS 上，`tests/e2e/smoke/agentSessionForkAvailability.test.ts` 创建子会话，移走持久存储数据库并触发工作区复制失败。无需焦点事件，Cherry 菜单就会禁用 Fork 并提示历史缺失。恢复文件并重新聚焦后，Fork 再次可用。

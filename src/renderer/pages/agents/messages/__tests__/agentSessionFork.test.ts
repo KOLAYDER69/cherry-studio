@@ -30,8 +30,7 @@ describe('fork availability', () => {
     })
     expect(agentSessionForkAvailability(t, message, allowed, { enabled: null, reason: 'operation_failed' })).toEqual({
       visible: true,
-      enabled: true,
-      reason: 'agent_session_fork.operation_failed'
+      enabled: true
     })
   })
   it.each([

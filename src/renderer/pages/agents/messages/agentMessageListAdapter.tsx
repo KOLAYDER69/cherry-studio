@@ -275,7 +275,6 @@ export function useAgentMessageListProviderValue({
   const normalInteractionsEnabled = imageActionConsumer !== 'capture'
   const sessionId = useMemo(() => extractAgentSessionId(topic.id), [topic.id])
   useWorkspaceEnvironmentCatalog(forkSource?.workspace?.type === 'user' ? forkSource.workspaceId : null)
-  const forkTargets = useForkTargets(t, forkSource)
   const { part: compactPart } = useAgentSessionCompaction(sessionId)
   const runtimeControls = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId))
   const pendingSteerIds = normalInteractionsEnabled ? runtimeControls?.pendingSteerIds : undefined
@@ -290,6 +289,7 @@ export function useAgentMessageListProviderValue({
     messages,
     enabled: normalInteractionsEnabled
   })
+  const forkTargets = useForkTargets(t, forkSource, invalidateForkAvailability)
   const messageItemCacheRef = useRef(
     new WeakMap<
       AgentTimelineRow,

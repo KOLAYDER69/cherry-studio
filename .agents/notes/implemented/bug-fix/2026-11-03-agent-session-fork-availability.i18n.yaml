@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-03-agent-session-fork-availability.md
-2026-11-03-agent-session-fork-availability.md: 3b492d5292ae572f3f24d462074a168b1be3ac91
-2026-11-03-agent-session-fork-availability.zh.md: 3d34aafcc3f6921e4e8337dd2276fc33559094b4
+2026-11-03-agent-session-fork-availability.md: 8bc4bf8d05193f296bf05db57953126e0eb6a4c0
+2026-11-03-agent-session-fork-availability.zh.md: 9280dbe63bae3995ad0bf51dc8fd4d194c561c6f

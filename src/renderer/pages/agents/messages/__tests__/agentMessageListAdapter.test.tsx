@@ -464,6 +464,71 @@ describe('useAgentMessageListProviderValue', () => {
     expect(opened).toEqual([input])
   })
 
+  it.each(['history_changed', 'history_missing', 'cancelled'] as const)(
+    'refreshes the message fork menu after failure except cancellation: %s',
+    async (reason) => {
+      const id = '00000000-0000-4000-8000-000000000001'
+      const item = { id, role: 'assistant', status: 'success' } as MessageListItem
+      const messages = [{ id, role: 'assistant', metadata: { status: 'success' }, parts: [] }] as CherryUIMessage[]
+      let probes = 0
+      ipcApiRequest.mockImplementation(async (route) => {
+        if (route === 'ai.agent.session.fork_availability')
+          return {
+            items: [{ messageId: id, availability: ++probes === 1 ? { enabled: true } : { enabled: false, reason } }]
+          }
+        if (route === 'ai.agent.session.fork')
+          throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, 'fork failed', { reason })
+        return undefined
+      })
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic: {
+            id: 'agent-session:source',
+            assistantId: 'agent-1',
+            name: 'Source',
+            messages: []
+          } as unknown as Topic,
+          forkSource: {
+            id: 'source',
+            agentId: 'agent-1',
+            workspaceId: 'workspace',
+            workspace: {
+              id: 'workspace',
+              name: 'Workspace',
+              path: '/project',
+              type: 'user',
+              orderKey: 'a',
+              createdAt: '2026-01-01T00:00:00.000Z',
+              updatedAt: '2026-01-01T00:00:00.000Z'
+            }
+          },
+          messages,
+          historyActions: { [id]: { fork: null, edit: 'invalid_target' } },
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'anchor'
+        })
+      )
+      const action = () => result.current.actions.forkSession!
+      await waitFor(() => expect(action().availability(item)).toMatchObject({ enabled: true }))
+      const menu = action().menu!(item)!
+      await act(async () => menu.run(menu.target, 'inherit'))
+      expect(ipcApiRequest).toHaveBeenCalledWith('ai.agent.session.fork', expect.objectContaining({ messageId: id }))
+      if (reason === 'cancelled') {
+        expect(probes).toBe(1)
+        return
+      }
+      await waitFor(() =>
+        expect(action().availability(item)).toEqual({
+          visible: true,
+          enabled: false,
+          reason: `agent_session_fork.${reason}`
+        })
+      )
+      expect(probes).toBe(2)
+    }
+  )
+
   it.each(['success', 'workspace_changed', 'legacy_history', 'cancelled', 'unexpected', 'unknown'] as const)(
     'uses probe results and preserves fork behavior: %s',
     async (scenario) => {

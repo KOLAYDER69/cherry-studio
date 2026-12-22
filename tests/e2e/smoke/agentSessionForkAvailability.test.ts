@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, realpath, rename } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, realpath, rename, symlink, unlink } from 'node:fs/promises'
 import path from 'node:path'
 
 import en from '../../../src/renderer/i18n/locales/en-us.json'
@@ -12,6 +12,15 @@ import { type MockChatRequest, startMockChatServer } from '../../helpers/http/mo
 import { selectSidebarApp } from '../regression/helpers/navigation'
 import { expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
+
+test.beforeEach(async () => {
+  // macOS aliases /tmp to /private/tmp. Fork requires a canonical system workspace path.
+  const profile = process.env.CS_DEV_PROFILE_ROOT
+  if (process.platform === 'darwin' && profile) {
+    await mkdir(profile, { recursive: true })
+    process.env.CS_DEV_PROFILE_ROOT = await realpath(profile)
+  }
+})
 
 test('Work Agent fork availability follows native history removal and restoration', async ({
   mainWindow: page,
@@ -238,11 +247,26 @@ test('Work Agent fork availability follows native history removal and restoratio
     expect(files).toHaveLength(1)
     const original = path.join(sessionsDir, files[0])
     const backup = `${original}.fork-availability-backup`
+    fork = await openMenu()
+    await expect(fork).toBeEnabled({ timeout: 30_000 })
     await rename(original, backup)
     moved = { original, backup }
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    // An open SQLite connection can still fork after rename. Force a copy failure in the isolated workspace.
+    const workspace = await realpath(session.workspace.path)
+    expect(workspace.startsWith(root + path.sep)).toBe(true)
+    const link = path.join(workspace, 'fork-test-link')
+    await symlink(sessionsDir, link, 'junction')
+    try {
+      await fork.click()
+      const failure = page.getByRole('alert').filter({ hasText: en['agent_session_fork.workspace_unsupported_file'] })
+      await expect(failure).toBeVisible()
+      await failure.getByRole('button').click()
+    } finally {
+      await unlink(link)
+    }
     fork = await openMenu()
     await expect(fork).toBeDisabled({ timeout: 30_000 })
+    await page.mouse.move(0, 0)
     await fork.hover({ force: true })
     await expect(
       page.getByRole('tooltip').filter({ hasText: en['agent_session_fork.history_missing'] }).first()
@@ -253,6 +277,7 @@ test('Work Agent fork availability follows native history removal and restoratio
     await page.keyboard.press('Enter')
     await expect.poll(listSessions).toEqual(beforeDisabled)
     await expect(page.getByText(en['agent_session_fork.operation_failed'], { exact: true })).toHaveCount(0)
+    await expect(page.getByRole('alert').filter({ hasText: en['agent_session_fork.history_missing'] })).toHaveCount(0)
     await screenshot('06-disabled-interaction.png')
     await rename(backup, original)
     moved = undefined

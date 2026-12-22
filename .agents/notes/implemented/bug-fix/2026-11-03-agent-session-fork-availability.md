@@ -10,9 +10,13 @@ Issue #23361 exposed Fork entries that could be clicked but were certain to fail
 
 ## Decision
 
-A read-only main-process probe returns enabled, disabled with an existing reason, or unknown. `ai.agent.session.fork_availability` accepts batches of at most 200 candidates, deduplicated in input order. It reuses the extracted `prepareForkSource`, the read-only preparation for a real fork. Claude and Pi validate the committed prefix in memory by comparing two reads, allowing suffix appends; Pi validates ancestors against the retained path after pruning. A migration marker produces unknown without triggering migration.
+The read-only main-process probe returns enabled, disabled with an existing reason, or unknown. Each `ai.agent.session.fork_availability` request accepts up to 200 candidates, deduplicates them in input order and reuses the real fork's `prepareForkSource` and `prepareForkGroup`.
 
-The renderer hook revalidates on events without polling and applies a three-second deadline. Unknown remains clickable to preserve existing operation capability, with an `operation_failed` explanation. The real fork contract, failure reasons, persistence, and publication remain unchanged.
+Claude skips blank JSONL lines and compares two reads of the committed prefix, allowing suffix appends. When a `content-replacement` precedes an earlier inherited checkpoint, the SDK moves it to the tail and the inherited prefix loses that record. The probe checks for `history_changed` first, then returns `unsupported_checkpoint` in this case.
+
+`pi-durable` validates checkpoints with `DurableForkCheckpointSchema` and requires a common backend and conversation. The probe opens the store with `openDurableStorage(store, 'ro')`, checks `storage.conversation` and uses conversation-scoped `storage.entry` to verify visibility of the selection and its ancestors. A missing bound store file or conversation yields `history_missing`. An invisible entry or one beyond the selection yields `history_changed`. Unresolved candidates remain unknown when the store is temporarily unreadable.
+
+The renderer revalidates on events with a three-second request deadline. Unknown stays clickable without a disabled reason. The real fork reports failures on click. Failed message menu commands and dialog submissions trigger a fresh probe unless cancelled. The real fork contract, failure reasons, persistence and publication remain unchanged.
 
 ## Alternatives considered
 
@@ -20,12 +24,12 @@ The renderer hook revalidates on events without polling and applies a three-seco
 - Adding `dryRun` to `ai.agent.session.fork` changes the existing contract.
 - Computing availability from public message anchors in the renderer cannot work: `publicMessageData` removes the anchor, and committed-prefix validation needs the native file.
 - Polling every five seconds repeatedly rereads whole files at an unacceptable cost.
-- Disabling every unknown would let one probe failure disable Fork globally and block the existing retired-history migration recovery path.
+- Disabling every unknown would let a probe outage block forks that could succeed.
 - A native menu explanation line is deferred; the presentation limitation is described below.
 
 ## Consequences
 
-A cold new page rereads the native files involved in that page; the normal path reads each file's contents twice. Cross-request caching is follow-up work.
+Within a batch, Claude normally reads each file twice. Pi shares a read-only store per backend and caches entry visibility per conversation. Requests do not share a cache.
 
 Without user interaction, external repairs are not reflected automatically. The next focus, message event, or new page triggers revalidation.
 
@@ -33,9 +37,7 @@ With `menu.presentation_mode=native`, menu conversion drops the description: the
 
 ## Verification
 
-- Regression — `src/shared/ipc/schemas/__tests__/ai.test.ts`: 21 tests passed for the shared schema suite.
-- Regression — `src/main/ipc/handlers/__tests__/ai.test.ts`, `src/main/ai/agentSession/fork/__tests__/availability.test.ts`, `src/main/ai/runtime/claudeCode/__tests__/claudeForkAvailability.test.ts`, and `src/main/ai/runtime/__tests__/registerDrivers.test.ts`: 73 tests passed; `src/main/data/services/__tests__/AgentSessionMessageService.test.ts`, `src/main/ai/agentSession/fork/__tests__/publication.test.ts`, and `src/main/ai/runtime/claudeCode/__tests__/ClaudeCodeRuntimeDriver.test.ts`: 200 consumer tests passed.
-- Regression — `src/main/ai/runtime/pi/__tests__/piForkAvailability.test.ts`, `src/main/ai/runtime/pi/PiRuntimeConnection.sdkContract.test.ts`, `src/main/ai/runtime/pi/__tests__/retiredSessionHistory.test.ts`, and `src/main/ai/runtime/__tests__/registerDrivers.test.ts`: 49 tests passed.
-- Regression — `src/renderer/pages/agents/messages/__tests__/agentSessionFork.test.ts`, `src/renderer/pages/agents/messages/__tests__/useAgentSessionForkAvailability.test.tsx`, `src/renderer/pages/agents/messages/__tests__/agentMessageListAdapter.test.tsx`, and `src/renderer/components/chat/messages/frame/__tests__/messageMenuBarActions.test.tsx`: 75 tests passed; the first three passed 37 tests after the later hook change.
-- Regression — prior scoped Node and renderer typechecks, ESLint, Oxlint, and Oxfmt checks passed; the E2E project typecheck still reports two `ReadableStream` errors outside this spec.
-- Regression — `tests/e2e/smoke/agentSessionForkAvailability.test.ts`: the user's local Electron run observed enabled → disabled with the real tooltip after removing the Pi native JSONL → enabled after restoration; clicking Fork created a child session and navigated to it. The hardened assertion has not been rerun in this documentation stage.
+- Regression — The shared IPC schema suite (`src/shared/ipc/schemas/__tests__/ai.test.ts`) passes 34 tests.
+- Regression — The six main suites pass 124 tests across IPC, source preparation, driver registration, Claude probing and execution, and `src/main/ai/runtime/piDurable/__tests__/piForkAvailability.test.ts`. Claude cases cover five blank-line layouts, replacement order and missing ancestors.
+- Regression — The three renderer suites under `src/renderer/pages/agents/messages/__tests__/` covering Fork decisions, revalidation and the message adapter pass 59 tests. The dialog and message menu action suites pass 49 tests, including failure and cancellation paths.
+- Regression — On macOS, `tests/e2e/smoke/agentSessionForkAvailability.test.ts` creates a child session, moves the durable database and forces a workspace copy failure. Without a focus event, the Cherry menu disables Fork and shows the missing-history tooltip. Restoring the file and refocusing enables Fork again.
