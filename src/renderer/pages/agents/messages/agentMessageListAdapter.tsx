@@ -66,6 +66,7 @@ import {
 } from './agentSessionImageActionBus'
 import type { AgentTimelineRow } from './agentTimeline'
 import { AgentTurnDiffBar } from './AgentTurnDiffBar'
+import { useAgentSessionForkAvailability } from './useAgentSessionForkAvailability'
 import { useAgentTimeline } from './useAgentTimeline'
 
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
@@ -279,6 +280,16 @@ export function useAgentMessageListProviderValue({
   const runtimeControls = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId))
   const pendingSteerIds = normalInteractionsEnabled ? runtimeControls?.pendingSteerIds : undefined
   const resolvedAgentId = assistantId ?? topic.assistantId
+  const {
+    byMessageId,
+    get: getForkAvailability,
+    invalidate: invalidateForkAvailability
+  } = useAgentSessionForkAvailability({
+    sourceSessionId: sessionId,
+    agentId: resolvedAgentId,
+    messages,
+    enabled: normalInteractionsEnabled
+  })
   const messageItemCacheRef = useRef(
     new WeakMap<
       AgentTimelineRow,
@@ -567,6 +578,8 @@ export function useAgentMessageListProviderValue({
   const forkSession = useCallback(
     async (messageId: string) => {
       if (!sessionId) return
+      const availability = getForkAvailability(messageId)
+      if (historyActions?.[messageId]?.fork !== null || !availability || availability.enabled === false) return
       try {
         const result = await ipcApi.request('ai.agent.session.fork', {
           sourceSessionId: sessionId,
@@ -574,6 +587,7 @@ export function useAgentMessageListProviderValue({
         })
         openRoute('/app/agents', { sessionId: result.sessionId })
       } catch (error) {
+        invalidateForkAvailability()
         const reason = agentSessionForkFailureReason(error)
         if (reason) {
           notifyError(agentSessionForkReasonLabel(t, reason))
@@ -582,7 +596,7 @@ export function useAgentMessageListProviderValue({
         throw error
       }
     },
-    [sessionId, t, notifyError]
+    [sessionId, t, notifyError, historyActions, getForkAvailability, invalidateForkAvailability]
   )
   const agentRenderConfig = useMemo(
     () => ({
@@ -763,12 +777,22 @@ export function useAgentMessageListProviderValue({
             menu: (message) => {
               if (!forkSource || forkSource.id !== sessionId) return undefined
               const sourceId = message.sourceMessageId ?? message.id
-              const state = agentSessionForkAvailability(t, message, historyActions?.[sourceId])
+              const state = agentSessionForkAvailability(
+                t,
+                message,
+                historyActions?.[sourceId],
+                byMessageId.get(sourceId)
+              )
               if (!state || typeof state !== 'object' || !state.visible) return undefined
               return forkTargets(sourceId, state.enabled, typeof state.reason === 'string' ? state.reason : undefined)
             },
             availability: (message) =>
-              agentSessionForkAvailability(t, message, historyActions?.[message.sourceMessageId ?? message.id]),
+              agentSessionForkAvailability(
+                t,
+                message,
+                historyActions?.[message.sourceMessageId ?? message.id],
+                byMessageId.get(message.sourceMessageId ?? message.id)
+              ),
             run: (id) => forkSession(sourceIdsRef.current.get(id) ?? id)
           }
         : undefined,
@@ -821,6 +845,7 @@ export function useAgentMessageListProviderValue({
       forkSource,
       forkTargets,
       sessionId,
+      byMessageId,
       setActiveBranch,
       startEditing,
       editBusy,

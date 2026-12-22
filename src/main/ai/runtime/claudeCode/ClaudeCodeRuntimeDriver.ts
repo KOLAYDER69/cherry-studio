@@ -28,7 +28,7 @@ import {
 } from './agentSessionWarmup'
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
 import { claudeBranchQueryIdentity, rebuildClaudeBranch } from './claudeContext'
-import { forkClaudeSession } from './claudeFork'
+import { forkClaudeSession, probeClaudeFork } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
 import { ClaudeForkCheckpointSchema } from './forkCheckpoint'
@@ -265,6 +265,8 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   isForkCheckpoint(value: unknown): boolean {
     return ClaudeForkCheckpointSchema.safeParse(value).success
   }
+
+  readonly probeFork = probeClaudeFork
   readonly type = 'claude-code'
 
   async validateSession(session: AgentSessionEntity): Promise<void> {

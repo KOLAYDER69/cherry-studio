@@ -18,7 +18,12 @@ import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
 import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
-import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
+import {
+  AgentSessionForkOperations,
+  getForkAvailability,
+  readHistoryActions,
+  type SessionForkArgs
+} from '@main/ai/agentSession/fork'
 import { type IdleShellWakeupClaim, type ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
 import {
   externalizePersistedAgentSessionToolMedia,
@@ -653,6 +658,10 @@ export class AgentSessionRuntimeService extends BaseService {
         return result
       })
       .finally(() => this.syncRuntimeActivity())
+  }
+
+  getForkAvailability(sourceSessionId: string, messageIds: readonly string[]) {
+    return getForkAvailability(sourceSessionId, messageIds)
   }
 
   /** Fork a reply into a new conversation, or, for a task run, into the run's background session. */

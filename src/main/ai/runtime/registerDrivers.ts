@@ -14,6 +14,7 @@ import {
   ClaudeForkCheckpointSchema,
   claudeWorkspaceRelocation,
   createClaudeCodeRuntimeDriver,
+  probeClaudeFork,
   readClaudeTranscriptEvidence
 } from './claudeCode'
 import { LocalRuntimeDriver } from './LocalRuntimeDriver'
@@ -47,6 +48,7 @@ function isDirectChildPath(parentDir: string, targetPath: string): boolean {
 }
 
 class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
+  readonly probeFork = probeClaudeFork
   readonly workspaceRelocation = claudeWorkspaceRelocation
   readonly type = 'claude-code'
   commands() {
