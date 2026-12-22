@@ -272,7 +272,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
       try {
         await clearButton('Leftover data from v1').click()
         await expect(warning).toBeVisible()
-        await warning.getByRole('button', { name: 'Select Anyway', exact: true }).click()
+        await warning.getByRole('button', { name: 'Delete Permanently', exact: true }).click()
         await expect(
           page.getByText(
             'Waiting for the old database to be released. Close other Cherry Studio windows; cleanup will continue after their connections close.',

@@ -43,7 +43,7 @@ import {
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import {
   uiPluginRegistry,
@@ -331,16 +331,32 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
     refreshAll()
   }, [refreshAll])
 
-  useEffect(() => {
-    return ipcApi.on('agent.workspace.environment.changed', () => {
-      if (cleaningSafeRef.current) return
-      if (eventRefreshTimerRef.current !== null) clearTimeout(eventRefreshTimerRef.current)
-      eventRefreshTimerRef.current = setTimeout(() => {
-        eventRefreshTimerRef.current = null
-        refreshAll()
-      }, 150)
-    })
+  const scheduleRefreshAll = useCallback(() => {
+    if (cleaningSafeRef.current) return
+    if (eventRefreshTimerRef.current !== null) clearTimeout(eventRefreshTimerRef.current)
+    eventRefreshTimerRef.current = setTimeout(() => {
+      eventRefreshTimerRef.current = null
+      refreshAll()
+    }, 150)
   }, [refreshAll])
+
+  useEffect(() => {
+    const offEnv = ipcApi.on('agent.workspace.environment.changed', scheduleRefreshAll)
+    const offStorage = ipcApi.on('app.local_storage.changed', scheduleRefreshAll)
+    return () => {
+      offEnv()
+      offStorage()
+    }
+  }, [scheduleRefreshAll])
+
+  const slotPluginIds = useMemo(
+    () => new Set(settingsSlotEntries.map((entry) => entry.pluginId)),
+    [settingsSlotEntries]
+  )
+  useIpcOn('plugin.storage_cleared', (event) => {
+    if (event.scope !== 'data' || !slotPluginIds.has(event.pluginId)) return
+    scheduleRefreshAll()
+  })
 
   const handleOpenPath = (targetPath?: string) => {
     if (!targetPath) return
@@ -934,17 +950,25 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
             )}
           </SettingGroup>
 
-          {settingsSlotEntries.map((entry, index) => (
-            <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
-              <PluginSchemaSettingsSection
-                id={index === 0 ? 'setting-data-local-storage-worktree-settings' : undefined}
-                pluginId={entry.pluginId}
-                titleKey={entry.contribution.titleKey}
-                schema={entry.contribution.schema}
-                onSettingSaved={() => refreshAll()}
-              />
-            </ErrorBoundary>
-          ))}
+          {settingsSlotEntries.map((entry, index) => {
+            const SlotComponent = entry.contribution.component
+            const schema = entry.contribution.schema ?? []
+            return (
+              <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
+                {schema.length > 0 && (
+                  <PluginSchemaSettingsSection
+                    id={index === 0 ? 'setting-data-local-storage-worktree-settings' : undefined}
+                    pluginId={entry.pluginId}
+                    titleKey={entry.contribution.titleKey}
+                    schema={schema}
+                    onSettingSaved={() => refreshAll()}
+                    onStorageCleared={() => refreshAll()}
+                  />
+                )}
+                {SlotComponent && <SlotComponent pluginId={entry.pluginId} enabled />}
+              </ErrorBoundary>
+            )
+          })}
         </>
       ) : (
         <>

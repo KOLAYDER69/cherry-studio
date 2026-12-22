@@ -68,39 +68,7 @@ export interface AgentWorkspaceEnvironmentBoundSession {
 export interface AgentWorkspaceEnvironmentDetail extends AgentWorkspaceEnvironmentEntity {
   readonly workspaceName: string | null
   readonly workspacePath: string | null
-  readonly branch: string | null
-  readonly repoRoot: string | null
-  readonly commonDir: string | null
   readonly boundSessions: AgentWorkspaceEnvironmentBoundSession[]
-}
-
-function readTrimmedStringField(obj: Record<string, unknown>, key: string): string | null {
-  const value = obj[key]
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  return trimmed ? trimmed : null
-}
-
-function extractProvisionerMetadata(raw: string | null): {
-  readonly branch: string | null
-  readonly repoRoot: string | null
-  readonly commonDir: string | null
-} {
-  if (!raw) return { branch: null, repoRoot: null, commonDir: null }
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    if (parsed && typeof parsed === 'object') {
-      const record = parsed as Record<string, unknown>
-      return {
-        branch: readTrimmedStringField(record, 'branch'),
-        repoRoot: readTrimmedStringField(record, 'repoRoot'),
-        commonDir: readTrimmedStringField(record, 'commonDir')
-      }
-    }
-  } catch {
-    return { branch: null, repoRoot: null, commonDir: null }
-  }
-  return { branch: null, repoRoot: null, commonDir: null }
 }
 
 /** Resolves path variants while isolating per-path permission errors such as EACCES. */
@@ -354,18 +322,12 @@ export class AgentWorkspaceEnvironmentService {
       sessionsByEnv.set(session.environmentId, list)
     }
 
-    return rows.map(({ environment, workspaceName, workspacePath }) => {
-      const metadata = extractProvisionerMetadata(environment.provisionerStateJson)
-      return {
-        ...rowToAgentWorkspaceEnvironment(environment),
-        workspaceName: workspaceName ?? null,
-        workspacePath: workspacePath ?? null,
-        branch: metadata.branch,
-        repoRoot: metadata.repoRoot,
-        commonDir: metadata.commonDir,
-        boundSessions: sessionsByEnv.get(environment.id) ?? []
-      }
-    })
+    return rows.map(({ environment, workspaceName, workspacePath }) => ({
+      ...rowToAgentWorkspaceEnvironment(environment),
+      workspaceName: workspaceName ?? null,
+      workspacePath: workspacePath ?? null,
+      boundSessions: sessionsByEnv.get(environment.id) ?? []
+    }))
   }
 
   /** Paths of all unreleased environments across workspaces. */

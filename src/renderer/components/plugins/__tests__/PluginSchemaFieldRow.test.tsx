@@ -42,15 +42,22 @@ describe('PluginSchemaSettingsSection', () => {
     ipcHandlers.clear()
   })
 
-  it('reloads generation on plugin.storage_cleared and submits subsequent edits with the new generation', async () => {
+  it('reloads generation on plugin.storage_cleared, notifies parent, and ignores stale same-generation reads overlapping a newer edit', async () => {
+    const onStorageCleared = vi.fn()
+    let resolveDelayedReload!: (value: { generation: number; values: Record<string, unknown> }) => void
+    const delayedReload = new Promise<{ generation: number; values: Record<string, unknown> }>((resolve) => {
+      resolveDelayedReload = resolve
+    })
+
     requestMock
       .mockResolvedValueOnce({ generation: 1, values: { 'worktree.branchPrefix': 'old/' } })
-      .mockResolvedValueOnce({ generation: 2, values: {} })
+      .mockImplementationOnce(() => delayedReload)
       .mockResolvedValueOnce(undefined)
 
     render(
       <PluginSchemaSettingsSection
         pluginId="builtin.vcs"
+        onStorageCleared={onStorageCleared}
         schema={[
           {
             key: 'worktree.branchPrefix',
@@ -66,6 +73,7 @@ describe('PluginSchemaSettingsSection', () => {
     ipcHandlers.get('plugin.storage_cleared')?.({ pluginId: 'builtin.vcs', scope: 'data', generation: 2 })
 
     await waitFor(() => expect(clearPersistMock).toHaveBeenCalledWith('builtin.vcs', 'data'))
+    expect(onStorageCleared).toHaveBeenCalledOnce()
     await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(2))
 
     fireEvent.change(input, { target: { value: 'feat/' } })
@@ -79,5 +87,10 @@ describe('PluginSchemaSettingsSection', () => {
         generation: 2
       })
     )
+
+    // Delayed pre-edit snapshot under generation 2 must not overwrite the newly saved value.
+    resolveDelayedReload({ generation: 2, values: { 'worktree.branchPrefix': '' } })
+    await Promise.resolve()
+    expect(screen.getByDisplayValue('feat/')).toBeInTheDocument()
   })
 })

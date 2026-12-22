@@ -9,7 +9,7 @@ import { toast } from '@renderer/services/toast'
 const { requestMock, onMock, navigateMock, getExtensionsMock, usePreferenceMock, setPreferenceMock, translateMock } =
   vi.hoisted(() => ({
     requestMock: vi.fn(),
-    onMock: vi.fn(() => () => {}),
+    onMock: vi.fn<(event: string, cb: () => void) => () => void>(() => () => {}),
     navigateMock: vi.fn(),
     getExtensionsMock: vi.fn(() => []),
     usePreferenceMock: vi.fn(),
@@ -521,11 +521,38 @@ describe('LocalStorageSettings', () => {
     await waitFor(() => expect(screen.getByText('feat/live')).toBeInTheDocument())
 
     finishCleanup({ results: [{ group: 'normal_cache', status: 'cleared' }] })
+    // Settle the async cleanup continuation while the worktrees subview stays active before navigating back.
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('app.local_storage.inspect_overview'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
 
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
     await waitFor(() => {
       const row = screen.getByTestId('local-storage-cache-normal_cache')
       expect(within(row).getByRole('button', { name: 'common.clear' })).toBeEnabled()
+    })
+  })
+
+  it('refreshes storage snapshot on app.local_storage.changed for detached releases', async () => {
+    const listeners = new Map<string, () => void>()
+    onMock.mockImplementation((event: string, cb: () => void) => {
+      listeners.set(event, cb)
+      return () => {
+        listeners.delete(event)
+      }
+    })
+
+    render(<LocalStorageSettings />)
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('app.local_storage.inspect_overview'))
+    const callsBefore = requestMock.mock.calls.filter(
+      ([route]) => route === 'app.local_storage.inspect_overview'
+    ).length
+
+    listeners.get('app.local_storage.changed')?.()
+    await waitFor(() => {
+      const callsAfter = requestMock.mock.calls.filter(
+        ([route]) => route === 'app.local_storage.inspect_overview'
+      ).length
+      expect(callsAfter).toBe(callsBefore + 1)
     })
   })
 

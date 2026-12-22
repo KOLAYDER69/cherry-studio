@@ -1,0 +1,208 @@
+import { execFile } from 'node:child_process'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import type { CallContext } from '@cherrystudio/plugin-sdk/server'
+
+import type { Git } from '../git'
+import { DEFAULT_VCS_SETTINGS } from '../settings'
+import { createVcsStorageProvider } from '../storageProvider'
+
+const execFileAsync = promisify(execFile)
+
+function createRealGit(): Git {
+  return {
+    async run(args, opts) {
+      const { stdout } = await execFileAsync('git', [...args], {
+        cwd: opts.cwd,
+        timeout: opts.timeoutMs ?? 15_000,
+        signal: opts.signal
+      })
+      return stdout
+    },
+    async succeeds(args, opts) {
+      try {
+        await execFileAsync('git', [...args], {
+          cwd: opts.cwd,
+          timeout: opts.timeoutMs ?? 15_000,
+          signal: opts.signal
+        })
+        return true
+      } catch {
+        return false
+      }
+    },
+    getEnvironmentStatus: async () => ({ available: true, version: 'test' })
+  } as unknown as Git
+}
+
+function createCallContext(): CallContext {
+  return { signal: new AbortController().signal } as CallContext
+}
+
+async function initCommitRepo(repoPath: string): Promise<void> {
+  await fs.mkdir(repoPath, { recursive: true })
+  await execFileAsync('git', ['init', '-b', 'main'], { cwd: repoPath })
+  await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoPath })
+  await execFileAsync('git', ['config', 'user.name', 'Test User'], { cwd: repoPath })
+  await fs.writeFile(path.join(repoPath, 'README.md'), 'hello\n')
+  await execFileAsync('git', ['add', 'README.md'], { cwd: repoPath })
+  await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repoPath })
+}
+
+describe('createVcsStorageProvider', () => {
+  let rootDir: string
+  let defaultWorktreesRoot: string
+  let reposRoot: string
+  let outsideDir: string
+  let activeCloneDirs: Set<string>
+  let logger: { warn: ReturnType<typeof vi.fn>; info: ReturnType<typeof vi.fn> }
+
+  beforeEach(async () => {
+    rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-vcs-storage-'))
+    defaultWorktreesRoot = path.join(rootDir, 'worktrees')
+    reposRoot = path.join(rootDir, 'repos')
+    outsideDir = path.join(rootDir, 'outside')
+    activeCloneDirs = new Set()
+    logger = { warn: vi.fn(), info: vi.fn() }
+    await Promise.all([
+      fs.mkdir(defaultWorktreesRoot, { recursive: true }),
+      fs.mkdir(reposRoot, { recursive: true }),
+      fs.mkdir(outsideDir, { recursive: true })
+    ])
+  })
+
+  afterEach(async () => {
+    await fs.rm(rootDir, { recursive: true, force: true })
+  })
+
+  it('protects a cloned repository whose linked worktree was retained after keepFiles + workspace deletion', async () => {
+    const repoPath = path.join(reposRoot, 'github.com', 'org', 'retained-repo')
+    const retainedWorktree = path.join(defaultWorktreesRoot, 'bucket', 'retained-wt')
+    await initCommitRepo(repoPath)
+    await fs.mkdir(path.dirname(retainedWorktree), { recursive: true })
+    await execFileAsync('git', ['worktree', 'add', '-b', 'feat/unpushed', retainedWorktree], { cwd: repoPath })
+
+    // Create an unpushed commit inside the retained linked worktree.
+    await fs.writeFile(path.join(retainedWorktree, 'work.txt'), 'unpushed commit\n')
+    await execFileAsync('git', ['add', 'work.txt'], { cwd: retainedWorktree })
+    await execFileAsync('git', ['commit', '-m', 'unpushed work'], { cwd: retainedWorktree })
+
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => DEFAULT_VCS_SETTINGS,
+      logger: logger as never
+    })
+    const ctx = createCallContext()
+
+    // Host reports zero workspace/environment references after keepFiles release + workspace removal.
+    const repos = await provider.listRepos(
+      { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+      ctx
+    )
+    expect(repos).toHaveLength(1)
+    expect(repos[0]).toMatchObject({
+      name: 'retained-repo',
+      linkedWorktreeCount: 1,
+      inUse: true
+    })
+
+    await expect(provider.removeRepo({ path: repoPath, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT
+    })
+    // Both the shared repository and the retained worktree's unpushed commit remain intact.
+    await expect(fs.access(repoPath)).resolves.toBeUndefined()
+    const { stdout: logOut } = await execFileAsync('git', ['log', '-n', '1', '--pretty=%s'], { cwd: retainedWorktree })
+    expect(logOut.trim()).toBe('unpushed work')
+
+    // Once the linked worktree is actually removed, the clone can be cleanly deleted.
+    await execFileAsync('git', ['worktree', 'remove', '--force', retainedWorktree], { cwd: repoPath })
+    await provider.removeRepo({ path: repoPath, protectedPaths: [] }, ctx)
+    await expect(fs.access(repoPath)).rejects.toThrow()
+  })
+
+  it('discovers cloned repositories nested deeper than 32 path segments and stops at .git roots', async () => {
+    const deepSegments = ['gitlab.example', ...Array.from({ length: 34 }, (_, i) => `group-${i}`), 'deep-repo']
+    const deepRepo = path.join(reposRoot, ...deepSegments)
+    await initCommitRepo(deepRepo)
+    // Nested directory with `.git` inside an existing repository must not be listed as a separate clone.
+    await initCommitRepo(path.join(deepRepo, 'vendor', 'nested-git'))
+
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => DEFAULT_VCS_SETTINGS,
+      logger: logger as never
+    })
+    const repos = await provider.listRepos(
+      { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+      createCallContext()
+    )
+    expect(repos.map((r) => r.displayPath)).toEqual([deepSegments.join('/')])
+  })
+
+  it('scans orphans only inside defaultWorktreesRoot while returning custom activeEnvironmentsRoot from getRoots', async () => {
+    const customRoot = path.join(outsideDir, 'custom-worktrees')
+    await fs.mkdir(path.join(customRoot, 'user-folder'), { recursive: true })
+    const defaultOrphan = path.join(defaultWorktreesRoot, 'orphan-bucket', 'stale')
+    await fs.mkdir(defaultOrphan, { recursive: true })
+
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeRootDir: customRoot }),
+      logger: logger as never
+    })
+    const ctx = createCallContext()
+
+    const roots = await provider.getRoots(ctx)
+    expect(roots.activeEnvironmentsRoot).toBe(customRoot)
+    expect(roots.defaultEnvironmentsRoot).toBe(defaultWorktreesRoot)
+
+    const orphans = await provider.scanOrphanDirectories({ excludedPaths: [] }, ctx)
+    expect(orphans).toEqual([defaultOrphan])
+
+    await provider.removeOrphanDirectory({ path: defaultOrphan, protectedPaths: [] }, ctx)
+    await expect(fs.access(defaultOrphan)).rejects.toThrow()
+    await expect(fs.access(path.join(customRoot, 'user-folder'))).resolves.toBeUndefined()
+  })
+
+  it('blocks removeRepo when active clone lock is present or path escapes via symlink', async () => {
+    const repoPath = path.join(reposRoot, 'github.com', 'org', 'locked-repo')
+    await initCommitRepo(repoPath)
+    const symlinkEscape = path.join(reposRoot, 'link-escape')
+    await fs.symlink(outsideDir, symlinkEscape)
+
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => DEFAULT_VCS_SETTINGS,
+      logger: logger as never
+    })
+    const ctx = createCallContext()
+
+    await expect(provider.removeRepo({ path: symlinkEscape, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+
+    const lockPath = path.join(path.dirname(repoPath), `.${path.basename(repoPath)}.cherry-clone.lock`)
+    await fs.writeFile(lockPath, JSON.stringify({ pid: process.pid }))
+    await expect(provider.removeRepo({ path: repoPath, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT
+    })
+  })
+})

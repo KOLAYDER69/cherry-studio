@@ -120,7 +120,9 @@ describe('AgentWorkspaceEnvironmentService.listAllActiveWithDetails', () => {
     const activeResult = results.find((r) => r.id === activeEnv.id)!
     expect(activeResult.workspaceName).toBe('cherry-studio')
     expect(activeResult.workspacePath).toBe(workspace.path)
-    expect(activeResult.branch).toBe('feat/storage')
+    expect(activeResult).not.toHaveProperty('branch')
+    expect(activeResult).not.toHaveProperty('repoRoot')
+    expect(activeResult).not.toHaveProperty('commonDir')
     expect(activeResult.boundSessions).toHaveLength(2)
     expect(activeResult.boundSessions.find((s) => s.id === liveSessionId)).toEqual({
       id: liveSessionId,
@@ -134,7 +136,6 @@ describe('AgentWorkspaceEnvironmentService.listAllActiveWithDetails', () => {
     })
 
     const badResult = results.find((r) => r.id === badJsonEnv.id)!
-    expect(badResult.branch).toBeNull()
     expect(badResult.boundSessions).toEqual([])
   })
 })

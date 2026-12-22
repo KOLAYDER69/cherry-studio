@@ -178,7 +178,8 @@ export interface PluginSettingsComponentProps {
 
 export interface LocalStorageSettingsSlotContribution extends SlotContributionBase {
   readonly titleKey?: string
-  readonly schema: readonly SettingsFieldSchema[]
+  readonly schema?: readonly SettingsFieldSchema[]
+  readonly component?: ComponentType<PluginSettingsComponentProps>
 }
 
 export const localStorageSettingsSlot = defineSlot<LocalStorageSettingsSlotContribution>(

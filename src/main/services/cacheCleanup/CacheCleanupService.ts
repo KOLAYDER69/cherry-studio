@@ -9,7 +9,7 @@ import type {
   CacheCleanupRunResult
 } from '@shared/types/cacheCleanupIpc'
 
-import { clearLegacyV1, inspectLegacyV1 } from './legacyV1'
+import { clearLegacyV1, inspectLegacyV1, inspectLegacyV1Detailed } from './legacyV1'
 import { clearLogs, inspectLogs, sweepAgedLogs } from './logs'
 import { clearOrphanedData, inspectOrphanedData, inspectOrphanedDataDetailed } from './orphanedData'
 import { clearNormalCache, clearSiteData, inspectNormalCache, inspectSiteData } from './sessionData'
@@ -73,23 +73,27 @@ class CacheCleanupService {
     return inspectCacheCleanup(groups)
   }
 
-  /** Inspects groups in one pass and reports orphaned-data bytes located under `app.userdata.data`. */
+  /** Inspects groups in one pass and reports bytes from orphaned/legacy targets located under `app.userdata.data`. */
   public async inspectWithOverlap(
     groups: CacheCleanupGroup[]
   ): Promise<{ results: CacheCleanupGroupInspection[]; appDataOverlapBytes: number }> {
     let appDataOverlapBytes = 0
     const results = await Promise.all(
       groups.map(async (group): Promise<CacheCleanupGroupInspection> => {
-        if (group !== 'orphaned_data') return inspectGroup(group)
+        if (group !== 'orphaned_data' && group !== 'legacy_v1') return inspectGroup(group)
         try {
-          const detailed = await inspectOrphanedDataDetailed()
-          appDataOverlapBytes = detailed.appDataOverlapBytes
+          const detailed =
+            group === 'orphaned_data' ? await inspectOrphanedDataDetailed() : await inspectLegacyV1Detailed()
+          appDataOverlapBytes += detailed.appDataOverlapBytes
           return { group, size: detailed.snapshot }
         } catch (error) {
           logger.error('Unexpected cache cleanup inspection failure', { group, error })
           return {
             group,
-            size: toSizeSnapshot({ bytes: 0, issues: [issue(group, 'inspection_failed')] }, 'exact')
+            size: toSizeSnapshot(
+              { bytes: 0, issues: [issue(group, 'inspection_failed')] },
+              group === 'legacy_v1' ? 'estimated' : 'exact'
+            )
           }
         }
       })

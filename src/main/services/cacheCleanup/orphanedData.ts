@@ -96,10 +96,10 @@ export async function inspectOrphanedDataDetailed(): Promise<OrphanedDataInspect
   ])
   const appDataDir = application.getPath('app.userdata.data')
   const knowledgeInAppData = knowledgePlan.targets.filter(({ path: targetPath }) =>
-    isSameOrInside(appDataDir, targetPath)
+    isSameOrInside(targetPath, appDataDir)
   )
   const knowledgeOutsideAppData = knowledgePlan.targets.filter(
-    ({ path: targetPath }) => !isSameOrInside(appDataDir, targetPath)
+    ({ path: targetPath }) => !isSameOrInside(targetPath, appDataDir)
   )
   const [knowledgeInAppDataMeasurement, otherTargetMeasurement] = await Promise.all([
     measurePaths(knowledgeInAppData.map(({ item, path: targetPath }) => ({ item, path: targetPath }))),
@@ -118,7 +118,7 @@ export async function inspectOrphanedDataDetailed(): Promise<OrphanedDataInspect
   }
   const reclaimableFileBytes = fileReport.outcome === 'completed' ? fileReport.plannedDeleteBytes : 0
   const filesRoot = application.getPath('feature.files.data')
-  const filesOverlapBytes = isSameOrInside(appDataDir, filesRoot) ? reclaimableFileBytes : 0
+  const filesOverlapBytes = isSameOrInside(filesRoot, appDataDir) ? reclaimableFileBytes : 0
 
   return {
     snapshot: toSizeSnapshot(

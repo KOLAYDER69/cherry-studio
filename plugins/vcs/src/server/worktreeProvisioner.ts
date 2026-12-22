@@ -194,7 +194,7 @@ export function createWorktreeProvisioner(deps: {
       return repo !== null && (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: repo.root }))
     },
 
-    async provision({ parentPath, options, source, onProgress }, { signal }) {
+    async provision({ parentPath, options, source, reserveDirectory, onProgress }, { signal }) {
       onProgress({ stageKey: 'worktree.progress.preparing' })
       const repo = await readRepo(git, parentPath, signal)
       if (!repo) throw new Error(`Not a Git repository: ${parentPath}`)
@@ -291,6 +291,7 @@ export function createWorktreeProvisioner(deps: {
         }
         try {
           await assertSafeProvisionDestination()
+          if (!source) reserveDirectory?.(worktreePath)
           await mkdir(bucketDir, { recursive: true })
           await assertSafeProvisionDestination()
           const journal = await source?.prepareDirectory(worktreePath, state)
@@ -371,6 +372,10 @@ export function createWorktreeProvisioner(deps: {
           await git.run(['update-ref', '-d', tempFetchRef], { cwd, timeoutMs: 30_000 }).catch(() => {})
         }
       }
+    },
+
+    describeState(state) {
+      return { label: state.branch }
     },
 
     async rollback({ path: worktreePath, state, directoryMissing }) {

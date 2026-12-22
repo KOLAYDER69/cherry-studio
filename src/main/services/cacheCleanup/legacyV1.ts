@@ -9,7 +9,7 @@ import { application } from '@application'
 import { bootConfigService } from '@data/bootConfig'
 import { loggerService } from '@logger'
 import { getNormalizedExecutablePath } from '@main/core/preboot/userDataLocation'
-import { atomicWriteFile } from '@main/utils/file'
+import { atomicWriteFile, isSameOrInside } from '@main/utils/file'
 import type { CacheCleanupGroupResult, CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
@@ -544,19 +544,36 @@ async function applyJsonMutation(mutation: JsonMutation): Promise<CleanupStepRes
   }
 }
 
-export async function inspectLegacyV1(): Promise<CacheCleanupSizeSnapshot> {
+export interface LegacyV1Inspection {
+  snapshot: CacheCleanupSizeSnapshot
+  /** Bytes from legacy v1 files that physically reside inside `app.userdata.data`. */
+  appDataOverlapBytes: number
+}
+
+export async function inspectLegacyV1Detailed(): Promise<LegacyV1Inspection> {
   const plan = await collectLegacyCleanupPlan()
-  const targetMeasurement = await measurePaths(
-    plan.targets.map(({ item, path: targetPath }) => ({ item, path: targetPath }))
-  )
+  const appDataDir = application.getPath('app.userdata.data')
+  const inAppData = plan.targets.filter(({ path: targetPath }) => isSameOrInside(targetPath, appDataDir))
+  const outsideAppData = plan.targets.filter(({ path: targetPath }) => !isSameOrInside(targetPath, appDataDir))
+  const [inAppDataMeasurement, outsideMeasurement] = await Promise.all([
+    measurePaths(inAppData.map(({ item, path: targetPath }) => ({ item, path: targetPath }))),
+    measurePaths(outsideAppData.map(({ item, path: targetPath }) => ({ item, path: targetPath })))
+  ])
   const mutationBytes = plan.mutations.reduce((total, mutation) => total + mutation.estimatedBytes, 0)
-  return toSizeSnapshot(
-    {
-      bytes: targetMeasurement.bytes + mutationBytes,
-      issues: [...plan.issues, ...targetMeasurement.issues]
-    },
-    'estimated'
-  )
+  return {
+    snapshot: toSizeSnapshot(
+      {
+        bytes: inAppDataMeasurement.bytes + outsideMeasurement.bytes + mutationBytes,
+        issues: [...plan.issues, ...inAppDataMeasurement.issues, ...outsideMeasurement.issues]
+      },
+      'estimated'
+    ),
+    appDataOverlapBytes: inAppDataMeasurement.bytes
+  }
+}
+
+export async function inspectLegacyV1(): Promise<CacheCleanupSizeSnapshot> {
+  return (await inspectLegacyV1Detailed()).snapshot
 }
 
 export async function clearLegacyV1(): Promise<CacheCleanupGroupResult> {

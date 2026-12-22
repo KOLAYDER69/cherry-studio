@@ -388,6 +388,7 @@ export class WorkspaceEnvironmentService {
 
     const registry = application.get('PluginRegistryService')
     const targetSessionId = input.sessionId ?? uuidv4()
+    const pathReservations: Array<() => void> = []
     try {
       await registry.runPluginOperation(
         input.pluginId,
@@ -398,6 +399,11 @@ export class WorkspaceEnvironmentService {
               {
                 parentPath: workspace.path,
                 options: options.value,
+                reserveDirectory: (directory) => {
+                  pathReservations.push(
+                    application.get('AgentWorkspaceStorageService').reserveEnvironmentPath(directory)
+                  )
+                },
                 onProgress:
                   onProgress ??
                   ((progress) =>
@@ -520,6 +526,10 @@ export class WorkspaceEnvironmentService {
         )
       }
       throw error
+    } finally {
+      for (const releaseReservation of pathReservations.reverse()) {
+        releaseReservation()
+      }
     }
     if (input.sessionId) {
       agentSessionService.notifyEnvironmentUpdated(input.sessionId)
@@ -528,6 +538,24 @@ export class WorkspaceEnvironmentService {
     }
     application.get('IpcApiService').broadcast('agent.workspace.environment.changed', { workspaceId: workspace.id })
     return agentSessionService.getById(targetSessionId)
+  }
+
+  /** Obtains an optional display label from the owning provisioner without exposing opaque state to the host. */
+  async describeEnvironmentLabel(
+    environmentId: string,
+    pluginId: string,
+    provisionerId: string
+  ): Promise<string | null> {
+    const resolved = this.findProvisioner(pluginId, provisionerId)
+    if (!resolved?.provider.describeState) return null
+    const state = await this.readState(environmentId, resolved)
+    if (!state.ok) return null
+    try {
+      const label = resolved.provider.describeState(state.value)?.label
+      return typeof label === 'string' && label.trim() ? label.trim() : null
+    } catch {
+      return null
+    }
   }
 
   private findProvisioner(pluginId: string, provisionerId: string): ResolvedProvisioner | undefined {
@@ -574,9 +602,11 @@ export class WorkspaceEnvironmentService {
   private notifyReleased(environmentId: string, workspaceId: string | null): void {
     const sessionIds = agentWorkspaceEnvironmentService.listSessionUsage(environmentId).map((session) => session.id)
     if (sessionIds.length > 0) agentSessionService.notifyReadModelChange(sessionIds, 'projection')
+    const ipc = application.get('IpcApiService')
     if (workspaceId) {
-      application.get('IpcApiService').broadcast('agent.workspace.environment.changed', { workspaceId })
+      ipc.broadcast('agent.workspace.environment.changed', { workspaceId })
     }
+    ipc.broadcast('app.local_storage.changed', { reason: 'environment_released' })
     logger.info(`Released workspace environment ${environmentId}`)
   }
 }

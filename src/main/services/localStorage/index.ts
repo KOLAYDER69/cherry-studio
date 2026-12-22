@@ -1,7 +1,2 @@
-export {
-  localStorageService,
-  LocalStorageService,
-  hasActiveCloneLock,
-  type LocalStorageSweepExpiredResult
-} from './LocalStorageService'
+export { localStorageService, LocalStorageService, type LocalStorageSweepExpiredResult } from './LocalStorageService'
 export { WorkspaceEnvironmentRetentionService } from './WorkspaceEnvironmentRetentionService'

@@ -966,6 +966,45 @@ describe('WorkspaceEnvironmentService', () => {
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
     await service.release(session.environmentId!, { keepFiles: true, force: false, options: {} })
     expect(broadcast).toHaveBeenCalledWith('agent.workspace.environment.changed', { workspaceId })
+    expect(broadcast).toHaveBeenCalledWith('app.local_storage.changed', { reason: 'environment_released' })
+  })
+
+  it('reserves ordinary provisioning destinations and releases reservation after commit', async () => {
+    const releaseReservation = vi.fn()
+    const reserveSpy = vi
+      .spyOn(application.get('AgentWorkspaceStorageService'), 'reserveEnvironmentPath')
+      .mockReturnValue(releaseReservation)
+
+    const reservedPath = '/tmp/ordinary-provision-reserved'
+    vi.mocked(provisioner.provision).mockImplementationOnce(async ({ parentPath, reserveDirectory }) => {
+      reserveDirectory?.(reservedPath)
+      expect(reserveSpy).toHaveBeenCalledWith(reservedPath)
+      expect(releaseReservation).not.toHaveBeenCalled()
+      return { path: reservedPath, name: 'reserved', state: { source: parentPath } }
+    })
+
+    try {
+      await create({ operationId: 'op-ordinary-reserve', options: { label: 'reserve' } })
+      expect(releaseReservation).toHaveBeenCalledOnce()
+    } finally {
+      reserveSpy.mockRestore()
+    }
+  })
+
+  it('broadcasts app.local_storage.changed even when releasing a detached environment with null workspaceId', async () => {
+    const broadcast = vi.spyOn(application.get('IpcApiService'), 'broadcast')
+    const session = await create({ operationId: 'op-detached-release', options: { label: 'detach' } })
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    dbh.db
+      .update(agentWorkspaceEnvironmentTable)
+      .set({ workspaceId: null })
+      .where(eq(agentWorkspaceEnvironmentTable.id, session.environmentId!))
+      .run()
+
+    broadcast.mockClear()
+    await service.release(session.environmentId!, { keepFiles: true, force: false, options: {} })
+    expect(broadcast).not.toHaveBeenCalledWith('agent.workspace.environment.changed', expect.anything())
+    expect(broadcast).toHaveBeenCalledWith('app.local_storage.changed', { reason: 'environment_released' })
   })
 
   // Catches plugin disable mid-provision stranding reserved resources because system handles were fenced before compensation.

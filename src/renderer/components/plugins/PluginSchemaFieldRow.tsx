@@ -256,6 +256,7 @@ export interface PluginSchemaSettingsSectionProps {
   readonly schema: readonly SettingsFieldSchema[]
   readonly disabled?: boolean
   readonly onSettingSaved?: (key: string, value: unknown) => void
+  readonly onStorageCleared?: () => void
 }
 
 export function PluginSchemaSettingsSection({
@@ -264,13 +265,14 @@ export function PluginSchemaSettingsSection({
   titleKey,
   schema,
   disabled,
-  onSettingSaved
+  onSettingSaved,
+  onStorageCleared
 }: PluginSchemaSettingsSectionProps) {
   const { t } = usePluginNamespaceTranslation(pluginId)
   const { t: tApp } = useTranslation()
   const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
   const currentSettings = useRef(settings)
-  const localEdits = useRef({ drafts: new Set<string>(), saves: 0 })
+  const localEdits = useRef({ drafts: new Set<string>(), saves: 0, revision: 0 })
   const loadRequestIdRef = useRef(0)
   const aliveRef = useRef(true)
 
@@ -282,33 +284,40 @@ export function PluginSchemaSettingsSection({
   }, [])
 
   const applySettings = useCallback((next: OutputFor<'plugin.settings.get'> | null) => {
+    if (next?.generation !== currentSettings.current?.generation) {
+      localEdits.current = { drafts: new Set<string>(), saves: 0, revision: 0 }
+    }
     currentSettings.current = next
     setSettings(next)
   }, [])
 
-  const loadSettings = useCallback(
-    async (options?: { readonly force?: boolean }) => {
-      const requestId = ++loadRequestIdRef.current
-      try {
-        const loaded = await ipcApi.request('plugin.settings.get', { pluginId })
-        if (!aliveRef.current || requestId !== loadRequestIdRef.current) return
-        if (!options?.force && (localEdits.current.saves > 0 || localEdits.current.drafts.size > 0)) return
-        if (currentSettings.current && loaded.generation < currentSettings.current.generation) return
-        applySettings(loaded)
-      } catch {
-        if (aliveRef.current && requestId === loadRequestIdRef.current) applySettings(null)
-      }
-    },
-    [applySettings, pluginId]
-  )
+  const loadSettings = useCallback(async () => {
+    const requestId = ++loadRequestIdRef.current
+    const edits = localEdits.current
+    const { revision } = edits
+    const startedDuringEdit = edits.drafts.size > 0 || edits.saves > 0
+    try {
+      const loaded = await ipcApi.request('plugin.settings.get', { pluginId })
+      if (!aliveRef.current || requestId !== loadRequestIdRef.current) return
+      const current = currentSettings.current
+      if (current && loaded.generation < current.generation) return
+      const latestEdits = localEdits.current
+      // A read overlapping an edit can return the pre-edit snapshot after the save settles.
+      const overlapsEdit =
+        edits === latestEdits ? startedDuringEdit || latestEdits.revision !== revision : latestEdits.revision > 0
+      if (loaded.generation !== current?.generation || !overlapsEdit) applySettings(loaded)
+    } catch {
+      if (aliveRef.current && requestId === loadRequestIdRef.current) applySettings(null)
+    }
+  }, [applySettings, pluginId])
 
   useIpcOn('plugin.storage_cleared', (event) => {
     if (event.pluginId !== pluginId || event.scope !== 'data') return
     if (currentSettings.current && event.generation <= currentSettings.current.generation) return
     clearPluginUiPersistCache(pluginId, 'data')
-    localEdits.current.drafts.clear()
     applySettings({ generation: event.generation, values: {} })
-    void loadSettings({ force: true })
+    onStorageCleared?.()
+    void loadSettings()
   })
 
   useEffect(() => {
@@ -317,8 +326,13 @@ export function PluginSchemaSettingsSection({
 
   const handleEdit = useCallback((key: string, generation: number, editing: boolean) => {
     if (generation !== currentSettings.current?.generation) return
-    if (editing) localEdits.current.drafts.add(key)
-    else localEdits.current.drafts.delete(key)
+    const edits = localEdits.current
+    if (editing) {
+      edits.drafts.add(key)
+      edits.revision += 1
+    } else {
+      edits.drafts.delete(key)
+    }
   }, [])
 
   const handleSettingChange = useCallback(
@@ -328,8 +342,10 @@ export function PluginSchemaSettingsSection({
       if (!snapshot) return
       const generation = snapshot.generation
       const prevValues = snapshot.values
+      const edits = localEdits.current
+      edits.revision += 1
+      edits.saves += 1
       applySettings({ ...snapshot, values: { ...prevValues, [key]: nextValue } })
-      localEdits.current.saves += 1
       try {
         await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue, generation })
         onSettingSaved?.(key, nextValue)
@@ -340,7 +356,7 @@ export function PluginSchemaSettingsSection({
         toast.error(error instanceof Error ? error.message : String(error))
         void loadSettings()
       } finally {
-        localEdits.current.saves = Math.max(0, localEdits.current.saves - 1)
+        edits.saves = Math.max(0, edits.saves - 1)
       }
     },
     [applySettings, disabled, loadSettings, onSettingSaved, pluginId]
