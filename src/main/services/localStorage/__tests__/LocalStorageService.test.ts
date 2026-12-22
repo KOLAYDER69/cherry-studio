@@ -432,4 +432,195 @@ describe('LocalStorageService', () => {
       lstatSpy.mockRestore()
     }
   })
+
+  it('excludes custom worktrees placed inside app.userdata.data from app_data sizing', async () => {
+    const customInAppData = path.join(appDataDir, 'custom-wt')
+    await writeSizedFile(path.join(appDataDir, 'db.sqlite'), 500)
+    await writeSizedFile(path.join(customInAppData, 'checkout.bin'), 200)
+    cacheInspectWithOverlapMock.mockResolvedValueOnce({
+      results: [
+        { group: 'normal_cache', size: { bytes: 0, accuracy: 'estimated', completeness: 'complete' } },
+        { group: 'site_data', size: { bytes: 0, accuracy: 'exact', completeness: 'complete' } },
+        { group: 'logs', size: { bytes: 0, accuracy: 'exact', completeness: 'complete' } },
+        { group: 'orphaned_data', size: { bytes: 0, accuracy: 'exact', completeness: 'complete' } },
+        { group: 'legacy_v1', size: { bytes: 0, accuracy: 'estimated', completeness: 'complete' } }
+      ],
+      appDataOverlapBytes: 0
+    })
+    listAllActiveWithDetailsMock.mockReturnValue([
+      {
+        id: 'env-in-appdata',
+        name: 'wt',
+        path: customInAppData,
+        pluginId: 'test.storage',
+        provisionerId: 'wt',
+        workspacePath: null,
+        boundSessions: []
+      }
+    ])
+
+    const overview = await service.inspectOverview()
+    const byKey = Object.fromEntries(overview.categories.map((c) => [c.key, c.bytes]))
+    expect(byKey.worktrees).toBe(200)
+    expect(byKey.app_data).toBe(500)
+  })
+
+  it('sweepExpiredEnvironments rechecks filesystem activity right before release admission', async () => {
+    const now = Date.UTC(2026, 11, 21, 0, 0, 0)
+    const oldDate = new Date(now - 20 * 24 * 60 * 60 * 1000)
+    const recentDate = new Date(now - 2 * 24 * 60 * 60 * 1000)
+    const oldIso = oldDate.toISOString()
+
+    const envDir = path.join(worktreesRoot, 'b', 'edited-mid-sweep')
+    const ignoredFile = path.join(envDir, '.env')
+    await writeSizedFile(ignoredFile, 32)
+    await fs.utimes(ignoredFile, oldDate, oldDate)
+    await fs.utimes(envDir, oldDate, oldDate)
+
+    listUnreferencedMock.mockReturnValue([{ id: 'env-edit', path: envDir, createdAt: oldIso, updatedAt: oldIso }])
+    inspectReleaseMock.mockImplementationOnce(async () => {
+      // Simulate an ignored file being edited while inspectRelease / sizing runs.
+      await fs.utimes(ignoredFile, recentDate, recentDate)
+      return { available: true, inUse: false, pluginId: 'test.storage', risks: [], options: [] }
+    })
+
+    const result = await service.sweepExpiredEnvironments(14, now)
+    expect(result.releasedCount).toBe(0)
+    expect(result.skippedCount).toBe(1)
+    expect(releaseMock).not.toHaveBeenCalled()
+  })
+
+  it('cleanSafeEnvironments releases only existing unreferenced risk-free environments', async () => {
+    const safePath = path.join(worktreesRoot, 'b', 'safe')
+    const riskyPath = path.join(worktreesRoot, 'b', 'risky')
+    const missingPath = path.join(worktreesRoot, 'b', 'missing')
+    await writeSizedFile(path.join(safePath, 'f.bin'), 120)
+    await writeSizedFile(path.join(riskyPath, 'f.bin'), 200)
+
+    listUnreferencedMock.mockReturnValue([
+      { id: 'env-safe', path: safePath },
+      { id: 'env-risky', path: riskyPath },
+      { id: 'env-missing', path: missingPath }
+    ])
+    inspectReleaseMock.mockImplementation((id: string) => {
+      if (id === 'env-risky') {
+        return Promise.resolve({
+          available: true,
+          inUse: false,
+          pluginId: 'test.storage',
+          risks: [{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }],
+          options: []
+        })
+      }
+      return Promise.resolve({
+        available: true,
+        inUse: false,
+        pluginId: 'test.storage',
+        risks: [],
+        options: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }]
+      })
+    })
+
+    const result = await service.cleanSafeEnvironments()
+    expect(result).toEqual({ releasedCount: 1, failedCount: 0, freedBytes: 120 })
+    expect(releaseMock).toHaveBeenCalledTimes(1)
+    expect(releaseMock).toHaveBeenCalledWith('env-safe', {
+      keepFiles: false,
+      force: false,
+      options: { deleteBranch: true }
+    })
+  })
+
+  it('sweepExpiredEnvironments releases eligible expired environments and continues after errors', async () => {
+    const now = Date.UTC(2026, 11, 21, 0, 0, 0)
+    const oldDate = new Date(now - 20 * 24 * 60 * 60 * 1000)
+    const recentDate = new Date(now - 2 * 24 * 60 * 60 * 1000)
+    const oldIso = oldDate.toISOString()
+
+    const expiredSafePath = path.join(worktreesRoot, 'b', 'expired-safe')
+    const recentMtimePath = path.join(worktreesRoot, 'b', 'recent-mtime')
+    const expiredRiskyPath = path.join(worktreesRoot, 'b', 'expired-risky')
+    const expiredInUsePath = path.join(worktreesRoot, 'b', 'expired-in-use')
+    const expiredUnavailablePath = path.join(worktreesRoot, 'b', 'expired-unavailable')
+    const expiredFailPath = path.join(worktreesRoot, 'b', 'expired-fail')
+    const realTargetPath = path.join(outsideDir, 'symlink-real')
+    const symlinkPath = path.join(worktreesRoot, 'b', 'expired-symlink')
+    const missingPath = path.join(worktreesRoot, 'b', 'expired-missing')
+
+    await writeSizedFile(path.join(expiredSafePath, 'a.bin'), 120)
+    await writeSizedFile(path.join(recentMtimePath, 'b.bin'), 80)
+    await writeSizedFile(path.join(expiredRiskyPath, 'c.bin'), 90)
+    await writeSizedFile(path.join(expiredInUsePath, 'd.bin'), 50)
+    await writeSizedFile(path.join(expiredUnavailablePath, 'e.bin'), 60)
+    await writeSizedFile(path.join(expiredFailPath, 'f.bin'), 70)
+    await writeSizedFile(path.join(realTargetPath, 'g.bin'), 40)
+    await fs.symlink(realTargetPath, symlinkPath)
+
+    for (const [dir, file] of [
+      [expiredSafePath, 'a.bin'],
+      [expiredRiskyPath, 'c.bin'],
+      [expiredInUsePath, 'd.bin'],
+      [expiredUnavailablePath, 'e.bin'],
+      [expiredFailPath, 'f.bin']
+    ]) {
+      await fs.utimes(path.join(dir, file), oldDate, oldDate)
+      await fs.utimes(dir, oldDate, oldDate)
+    }
+    await fs.utimes(path.join(recentMtimePath, 'b.bin'), recentDate, recentDate)
+    await fs.utimes(recentMtimePath, recentDate, recentDate)
+
+    listUnreferencedMock.mockReturnValue([
+      { id: 'env-safe', path: expiredSafePath, createdAt: oldIso, updatedAt: oldIso },
+      { id: 'env-recent-mtime', path: recentMtimePath, createdAt: oldIso, updatedAt: oldIso },
+      { id: 'env-missing', path: missingPath, createdAt: oldIso, updatedAt: oldIso },
+      { id: 'env-risky', path: expiredRiskyPath, createdAt: oldIso, updatedAt: oldIso },
+      { id: 'env-in-use', path: expiredInUsePath, createdAt: oldIso, updatedAt: oldIso },
+      { id: 'env-unavailable', path: expiredUnavailablePath, createdAt: oldIso, updatedAt: oldIso },
+      { id: 'env-symlink', path: symlinkPath, createdAt: oldIso, updatedAt: oldIso },
+      { id: 'env-fail', path: expiredFailPath, createdAt: oldIso, updatedAt: oldIso }
+    ])
+
+    inspectReleaseMock.mockImplementation((id: string) => {
+      if (id === 'env-risky') {
+        return Promise.resolve({
+          available: true,
+          inUse: false,
+          pluginId: 'test.storage',
+          risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 1 } }],
+          options: []
+        })
+      }
+      if (id === 'env-in-use') {
+        return Promise.resolve({ available: true, inUse: true, pluginId: 'test.storage', risks: [], options: [] })
+      }
+      if (id === 'env-unavailable') {
+        return Promise.resolve({ available: false, inUse: false, pluginId: 'test.storage', risks: [], options: [] })
+      }
+      return Promise.resolve({
+        available: true,
+        inUse: false,
+        pluginId: 'test.storage',
+        risks: [],
+        options: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }]
+      })
+    })
+    releaseMock.mockImplementation((id: string) => {
+      if (id === 'env-fail') return Promise.reject(new Error('git remove failed'))
+      return Promise.resolve(undefined)
+    })
+
+    const result = await service.sweepExpiredEnvironments(14, now)
+    expect(result).toEqual({
+      releasedCount: 1,
+      skippedCount: 6,
+      failedCount: 1,
+      freedBytes: 120
+    })
+    expect(releaseMock).toHaveBeenCalledTimes(2)
+    expect(releaseMock).toHaveBeenCalledWith('env-safe', {
+      keepFiles: false,
+      force: false,
+      options: { deleteBranch: true }
+    })
+  })
 })

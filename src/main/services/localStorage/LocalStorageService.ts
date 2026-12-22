@@ -238,8 +238,8 @@ export class LocalStorageService {
       }
     }
 
-    // Exclude active/default worktree destinations from repos so a custom root inside reposRoot is never double-counted.
-    const repoExcludedPaths = new Set(worktreeTargets.map((target) => path.resolve(target.path)))
+    // Exclude active/default worktree destinations from all other categories so custom roots are never double-counted.
+    const worktreeExcludedPaths = new Set(worktreeTargets.map((target) => path.resolve(target.path)))
 
     const diskPromise = application
       .get('StorageMonitorService')
@@ -301,28 +301,33 @@ export class LocalStorageService {
     ] = await Promise.all([
       diskPromise,
       measurePaths(worktreeTargets),
-      measurePaths([{ item: 'repos_root', path: reposRoot, excludedPaths: repoExcludedPaths }]),
+      measurePaths([{ item: 'repos_root', path: reposRoot, excludedPaths: worktreeExcludedPaths }]),
       reposPromise,
-      measurePaths([{ item: 'app_data', path: appDataDir }]),
+      measurePaths([{ item: 'app_data', path: appDataDir, excludedPaths: worktreeExcludedPaths }]),
       measurePaths([
-        { item: 'runtime_models', path: runtimeModelsDir },
-        { item: 'ovms_models', path: ovmsModelsDir }
+        { item: 'runtime_models', path: runtimeModelsDir, excludedPaths: worktreeExcludedPaths },
+        { item: 'ovms_models', path: ovmsModelsDir, excludedPaths: worktreeExcludedPaths }
       ]),
       measurePaths([
         {
           item: 'toolchain',
           path: toolchainDir,
-          excludedPaths: new Set([path.resolve(miseCacheDir), path.resolve(npmCacheDir), path.resolve(aubeCacheDir)])
+          excludedPaths: new Set([
+            path.resolve(miseCacheDir),
+            path.resolve(npmCacheDir),
+            path.resolve(aubeCacheDir),
+            ...worktreeExcludedPaths
+          ])
         },
         {
           item: 'runtime',
           path: runtimeDir,
-          excludedPaths: new Set([path.resolve(runtimeModelsDir), path.resolve(traceDir)])
+          excludedPaths: new Set([path.resolve(runtimeModelsDir), path.resolve(traceDir), ...worktreeExcludedPaths])
         },
         {
           item: 'ovms_tools',
           path: ovmsDir,
-          excludedPaths: new Set([path.resolve(ovmsModelsDir)])
+          excludedPaths: new Set([path.resolve(ovmsModelsDir), ...worktreeExcludedPaths])
         }
       ]),
       cacheCleanupService.inspectWithOverlap(['normal_cache', 'site_data', 'orphaned_data', 'logs', 'legacy_v1'])
@@ -587,10 +592,21 @@ export class LocalStorageService {
             issues: []
           }))
 
-          // Final live-policy gate immediately before release admission, after async sizing completes.
+          // Final live-policy and filesystem-activity gate immediately before release admission.
           const finalLiveDays = readRetentionDays()
           if (!Number.isFinite(finalLiveDays) || finalLiveDays <= 0) break
-          if (rowActivityMs > now - finalLiveDays * MS_PER_DAY) {
+          const finalCutoffMs = now - finalLiveDays * MS_PER_DAY
+          if (rowActivityMs > finalCutoffMs) {
+            skippedCount += 1
+            continue
+          }
+          if ((await hasRecentWorktreeActivity(env.path, finalCutoffMs)) !== 'idle') {
+            skippedCount += 1
+            continue
+          }
+          const admitLiveDays = readRetentionDays()
+          if (!Number.isFinite(admitLiveDays) || admitLiveDays <= 0) break
+          if (rowActivityMs > now - admitLiveDays * MS_PER_DAY) {
             skippedCount += 1
             continue
           }

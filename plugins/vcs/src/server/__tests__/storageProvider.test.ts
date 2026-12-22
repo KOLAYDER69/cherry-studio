@@ -205,4 +205,77 @@ describe('createVcsStorageProvider', () => {
       code: PluginErrorCode.CONFLICT
     })
   })
+
+  it('fails closed when a retained linked worktree path returns EACCES', async () => {
+    const repoPath = path.join(reposRoot, 'github.com', 'org', 'eacces-repo')
+    const retainedWorktree = path.join(defaultWorktreesRoot, 'bucket', 'eacces-wt')
+    await initCommitRepo(repoPath)
+    await fs.mkdir(path.dirname(retainedWorktree), { recursive: true })
+    await execFileAsync('git', ['worktree', 'add', '-b', 'feat/perm', retainedWorktree], { cwd: repoPath })
+
+    const originalLstat = fs.lstat.bind(fs)
+    const lstatSpy = vi.spyOn(fs, 'lstat').mockImplementation(async (targetPath, ...rest) => {
+      if (path.resolve(String(targetPath)) === path.resolve(retainedWorktree)) {
+        const err = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+        throw err
+      }
+      return originalLstat(targetPath, ...rest)
+    })
+
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => DEFAULT_VCS_SETTINGS,
+      logger: logger as never
+    })
+    const ctx = createCallContext()
+
+    try {
+      const repos = await provider.listRepos(
+        { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+        ctx
+      )
+      expect(repos[0]).toMatchObject({ linkedWorktreeCount: 1, inUse: true })
+      await expect(provider.removeRepo({ path: repoPath, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+        code: PluginErrorCode.CONFLICT
+      })
+    } finally {
+      lstatSpy.mockRestore()
+    }
+  })
+
+  it('protects an outer clone when a nested clone inside it has a live linked worktree', async () => {
+    const outerRepo = path.join(reposRoot, 'git.example', 'org', 'project')
+    const innerRepo = path.join(outerRepo, 'inner')
+    const innerWorktree = path.join(defaultWorktreesRoot, 'inner-bucket', 'retained-wt')
+    await initCommitRepo(outerRepo)
+    await initCommitRepo(innerRepo)
+    await fs.mkdir(path.dirname(innerWorktree), { recursive: true })
+    await execFileAsync('git', ['worktree', 'add', '-b', 'feat/inner', innerWorktree], { cwd: innerRepo })
+
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => DEFAULT_VCS_SETTINGS,
+      logger: logger as never
+    })
+    const ctx = createCallContext()
+
+    const repos = await provider.listRepos(
+      { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+      ctx
+    )
+    expect(repos).toHaveLength(1)
+    expect(repos[0]).toMatchObject({ name: 'project', linkedWorktreeCount: 1, inUse: true })
+
+    await expect(provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT
+    })
+    await expect(fs.access(outerRepo)).resolves.toBeUndefined()
+    await expect(fs.access(innerRepo)).resolves.toBeUndefined()
+  })
 })

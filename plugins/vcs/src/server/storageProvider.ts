@@ -389,13 +389,51 @@ function parseWorktreeListPorcelain(output: string): ParsedWorktreeBlock[] {
   return blocks
 }
 
-async function pathExists(targetPath: string): Promise<boolean> {
+async function pathExistsOrInaccessible(targetPath: string): Promise<boolean> {
   try {
     await fs.lstat(targetPath)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    // Only ENOENT proves absence; permission/IO errors fail closed so retained checkouts stay protected.
+    return !isNodeError(error, 'ENOENT')
   }
+}
+
+async function findNestedGitRepos(repoPath: string): Promise<{ repos: string[]; failed: boolean }> {
+  const repos: string[] = []
+  const visited = new Set<string>()
+  const stack: string[] = []
+  let failed = false
+
+  const pushChildren = async (dir: string): Promise<void> => {
+    const canonical = await resolveCanonicalSafe(dir)
+    if (!canonical || visited.has(canonical)) return
+    visited.add(canonical)
+
+    let entries
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true })
+    } catch (error) {
+      if (!isNodeError(error, 'ENOENT')) failed = true
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name === '.git' || entry.name.startsWith('.')) continue
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      const childPath = path.join(dir, entry.name)
+      if (await hasGitMarker(childPath)) {
+        repos.push(childPath)
+      }
+      stack.push(childPath)
+    }
+  }
+
+  await pushChildren(repoPath)
+  while (stack.length > 0) {
+    const nextDir = stack.pop()!
+    await pushChildren(nextDir)
+  }
+  return { repos, failed }
 }
 
 /**
@@ -424,7 +462,7 @@ export async function countLiveLinkedWorktrees(
       const resolved = path.resolve(block.worktreePath)
       const canonical = (await resolveCanonicalSafe(resolved)) ?? resolved
       if (canonical === repoCanonical) continue
-      if (block.locked || (await pathExists(resolved))) {
+      if (block.locked || (await pathExistsOrInaccessible(resolved))) {
         liveWorktrees.add(canonical)
       }
     }
@@ -439,7 +477,7 @@ export async function countLiveLinkedWorktrees(
     for (const entry of entries) {
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
       const adminDir = path.join(worktreesAdminDir, entry.name)
-      const locked = await pathExists(path.join(adminDir, 'locked'))
+      const locked = await pathExistsOrInaccessible(path.join(adminDir, 'locked'))
       if (locked) {
         liveWorktrees.add(`admin:${entry.name}`)
         continue
@@ -450,7 +488,7 @@ export async function countLiveLinkedWorktrees(
         const pointerFile = path.resolve(adminDir, rawGitDir)
         const checkoutDir = path.dirname(pointerFile)
         const canonicalCheckout = (await resolveCanonicalSafe(checkoutDir)) ?? checkoutDir
-        if (canonicalCheckout !== repoCanonical && (await pathExists(checkoutDir))) {
+        if (canonicalCheckout !== repoCanonical && (await pathExistsOrInaccessible(checkoutDir))) {
           liveWorktrees.add(canonicalCheckout)
         }
       } catch (error) {
@@ -474,6 +512,32 @@ export function createVcsStorageProvider(options: CreateVcsStorageProviderOption
     const lockKey = normalizeCloneDirKey(repoPath)
     if (activeCloneDirs.has(lockKey)) return true
     return isCloneLockActive(getCloneLockPath(repoPath))
+  }
+
+  const inspectRepoTreeProtection = async (
+    repoPath: string,
+    signal: AbortSignal
+  ): Promise<{ hasActiveCloneLock: boolean; linkedWorktreeCount: number }> => {
+    const [selfLock, selfLinked, nested] = await Promise.all([
+      isRepoLockActive(repoPath),
+      countLiveLinkedWorktrees(git, repoPath, signal, logger),
+      findNestedGitRepos(repoPath)
+    ])
+    let hasActiveCloneLock = selfLock
+    let linkedWorktreeCount = selfLinked + (nested.failed ? 1 : 0)
+    if (nested.repos.length > 0) {
+      const nestedChecks = await Promise.all(
+        nested.repos.map(async (nestedRepo) => ({
+          lockActive: await isRepoLockActive(nestedRepo),
+          linkedCount: await countLiveLinkedWorktrees(git, nestedRepo, signal, logger)
+        }))
+      )
+      for (const check of nestedChecks) {
+        if (check.lockActive) hasActiveCloneLock = true
+        linkedWorktreeCount += check.linkedCount
+      }
+    }
+    return { hasActiveCloneLock, linkedWorktreeCount }
   }
 
   return {
@@ -517,12 +581,12 @@ export function createVcsStorageProvider(options: CreateVcsStorageProviderOption
       ])
 
       return mapWithConcurrency(repoDirs, INSPECT_CONCURRENCY, async (repoPath): Promise<AgentWorkspaceManagedRepo> => {
-        const [measure, lockActive, linkedWorktreeCount, repoVariants] = await Promise.all([
+        const [measure, protection, repoVariants] = await Promise.all([
           measureDirectory(repoPath),
-          isRepoLockActive(repoPath),
-          countLiveLinkedWorktrees(git, repoPath, signal, logger),
+          inspectRepoTreeProtection(repoPath, signal),
           resolvePathVariantsSafe(repoPath)
         ])
+        const { hasActiveCloneLock: lockActive, linkedWorktreeCount } = protection
         const boundWorkspaceCount = workspaceVariants.filter(
           (ws) => containsResolvedPath(repoVariants, ws) || containsResolvedPath(ws, repoVariants)
         ).length
@@ -568,9 +632,12 @@ export function createVcsStorageProvider(options: CreateVcsStorageProviderOption
           'Refusing to remove a repository referenced by a workspace or active environment'
         )
       }
-      // Verify live Git dependencies directly so keepFiles-retained and manual linked worktrees stay protected.
-      const linkedCount = await countLiveLinkedWorktrees(git, safeTarget, signal, logger)
-      if (linkedCount > 0) {
+      // Verify live Git dependencies directly so keepFiles-retained, manual, and nested-clone worktrees stay protected.
+      const protection = await inspectRepoTreeProtection(safeTarget, signal)
+      if (protection.hasActiveCloneLock) {
+        throw new PluginError(PluginErrorCode.CONFLICT, 'Repository or nested clone is currently being cloned')
+      }
+      if (protection.linkedWorktreeCount > 0) {
         throw new PluginError(
           PluginErrorCode.CONFLICT,
           'Refusing to remove a repository with live linked Git worktrees'

@@ -93,4 +93,64 @@ describe('PluginSchemaSettingsSection', () => {
     await Promise.resolve()
     expect(screen.getByDisplayValue('feat/')).toBeInTheDocument()
   })
+
+  it('rolls back only the failed key on overlapping saves and recovers after saves settle', async () => {
+    let rejectFirstSave!: (reason: Error) => void
+    let resolveSecondSave!: () => void
+    const firstSave = new Promise<void>((_resolve, reject) => {
+      rejectFirstSave = reject
+    })
+    const secondSave = new Promise<void>((resolve) => {
+      resolveSecondSave = resolve
+    })
+
+    requestMock.mockImplementation((route: string, input?: { key?: string }) => {
+      if (route === 'plugin.settings.get') {
+        const callCount = requestMock.mock.calls.filter(([r]) => r === 'plugin.settings.get').length
+        return Promise.resolve(
+          callCount === 1
+            ? { generation: 1, values: { 'worktree.branchPrefix': 'init/', 'worktree.rootDir': '/init' } }
+            : { generation: 1, values: { 'worktree.branchPrefix': 'init/', 'worktree.rootDir': '/next' } }
+        )
+      }
+      if (route === 'plugin.settings.set' && input?.key === 'worktree.branchPrefix') return firstSave
+      if (route === 'plugin.settings.set' && input?.key === 'worktree.rootDir') return secondSave
+      return Promise.resolve(undefined)
+    })
+
+    render(
+      <PluginSchemaSettingsSection
+        pluginId="builtin.vcs"
+        schema={[
+          {
+            key: 'worktree.branchPrefix',
+            type: 'string',
+            labelKey: 'settings.worktree.branch_prefix',
+            defaultValue: 'wt/'
+          },
+          {
+            key: 'worktree.rootDir',
+            type: 'string',
+            labelKey: 'settings.worktree.root_dir',
+            defaultValue: ''
+          }
+        ]}
+      />
+    )
+
+    const prefixInput = await screen.findByDisplayValue('init/')
+    const rootInput = await screen.findByDisplayValue('/init')
+
+    fireEvent.change(prefixInput, { target: { value: 'bad/' } })
+    fireEvent.blur(prefixInput)
+    fireEvent.change(rootInput, { target: { value: '/next' } })
+    fireEvent.blur(rootInput)
+
+    resolveSecondSave()
+    rejectFirstSave(new Error('save failed'))
+
+    await waitFor(() => expect(screen.getByDisplayValue('init/')).toBeInTheDocument())
+    expect(screen.getByDisplayValue('/next')).toBeInTheDocument()
+    await waitFor(() => expect(requestMock.mock.calls.filter(([r]) => r === 'plugin.settings.get')).toHaveLength(2))
+  })
 })

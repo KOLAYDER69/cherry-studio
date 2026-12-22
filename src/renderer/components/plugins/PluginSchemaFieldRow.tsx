@@ -342,21 +342,28 @@ export function PluginSchemaSettingsSection({
       if (!snapshot) return
       const generation = snapshot.generation
       const prevValues = snapshot.values
+      const hasPrevValue = Object.prototype.hasOwnProperty.call(prevValues, key)
+      const prevValue = prevValues[key]
       const edits = localEdits.current
       edits.revision += 1
       edits.saves += 1
       applySettings({ ...snapshot, values: { ...prevValues, [key]: nextValue } })
+      let failed = false
       try {
         await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue, generation })
         onSettingSaved?.(key, nextValue)
       } catch (error) {
+        failed = true
         if (aliveRef.current && currentSettings.current?.generation === generation) {
-          applySettings({ ...currentSettings.current, values: prevValues })
+          const nextValues = { ...currentSettings.current.values }
+          if (hasPrevValue) nextValues[key] = prevValue
+          else delete nextValues[key]
+          applySettings({ ...currentSettings.current, values: nextValues })
         }
         toast.error(error instanceof Error ? error.message : String(error))
-        void loadSettings()
       } finally {
         edits.saves = Math.max(0, edits.saves - 1)
+        if (failed && aliveRef.current) void loadSettings()
       }
     },
     [applySettings, disabled, loadSettings, onSettingSaved, pluginId]
