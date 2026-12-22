@@ -346,6 +346,8 @@ describe('LocalStorageSettings', () => {
     expect(screen.queryByText('settings.data.local_storage.overview.cache_logs')).not.toBeInTheDocument()
     const overview = document.getElementById('setting-data-local-storage-overview')!
     expect(overview.querySelector('#setting-data-local-storage-clear-cache')).not.toBeNull()
+    expect(overview.querySelector('[title^="settings.data.clear_cache.options.normal_cache.title:"]')).not.toBeNull()
+    expect(overview.querySelector('[title^="settings.data.clear_cache.options.logs.title:"]')).not.toBeNull()
   })
 
   it('runs clean safe batch action through IPC', async () => {
